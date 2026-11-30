@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import math
+import struct
+import wave
+from io import BytesIO
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -103,6 +108,54 @@ with st.container(key="screener-hero"):
         )
         st.caption("Price-action signals · ATR-based risk")
 
+
+def signal_identity_set(results: pd.DataFrame) -> set[tuple[str, str, str]]:
+    required = {"symbol", "setup", "direction"}
+    if results.empty or not required.issubset(results.columns):
+        return set()
+    return {
+        (str(row.symbol), str(row.setup), str(row.direction))
+        for row in results[["symbol", "setup", "direction"]].itertuples(index=False)
+    }
+
+
+def notification_tone() -> bytes:
+    sample_rate = 22050
+    duration_seconds = 0.24
+    frequency = 660
+    amplitude = 0.08 * 32767
+    sample_count = int(sample_rate * duration_seconds)
+    samples = (
+        struct.pack(
+            "<h",
+            int(
+                amplitude
+                * min(1.0, sample / 220, (sample_count - sample) / 660)
+                * math.sin(2 * math.pi * frequency * sample / sample_rate)
+            ),
+        )
+        for sample in range(sample_count)
+    )
+    with BytesIO() as output:
+        with wave.open(output, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(sample_rate)
+            audio.writeframes(b"".join(samples))
+        return output.getvalue()
+
+
+if "background_monitor_active" not in st.session_state:
+    st.session_state.background_monitor_active = False
+if "background_monitor_previous_signals" not in st.session_state:
+    st.session_state.background_monitor_previous_signals = None
+if "background_monitor_last_scan" not in st.session_state:
+    st.session_state.background_monitor_last_scan = None
+if "background_monitor_new_signals" not in st.session_state:
+    st.session_state.background_monitor_new_signals = pd.DataFrame()
+if "background_monitor_sound_pending" not in st.session_state:
+    st.session_state.background_monitor_sound_pending = False
+
 with st.sidebar:
     st.header("Workspace")
     st.caption("Configure the universe and research window.")
@@ -141,6 +194,27 @@ with st.sidebar:
         80,
         5,
     )
+    if st.session_state.background_monitor_active:
+        if st.button(
+            "Stop background monitor",
+            icon=":material/stop_circle:",
+            width="stretch",
+        ):
+            st.session_state.background_monitor_active = False
+        st.caption("Monitoring every 5 minutes while this app session stays open.")
+    elif st.button(
+        "Start background monitor",
+        icon=":material/notifications_active:",
+        width="stretch",
+        help="Scan every five minutes and alert when new setups appear.",
+    ):
+        st.session_state.background_monitor_active = True
+        st.session_state.background_monitor_previous_signals = signal_identity_set(
+            st.session_state.get("scan_results", pd.DataFrame())
+        )
+        st.session_state.background_monitor_new_signals = pd.DataFrame()
+        st.session_state.background_monitor_sound_pending = False
+
     scan = st.button(
         "Run screener",
         type="primary",
@@ -154,8 +228,7 @@ with st.sidebar:
         help="Backtest daily setups over the selected history window.",
     )
 
-@st.cache_data(ttl="5m", max_entries=100)
-def cached_scan_v4(
+def run_scan(
     symbols: tuple[str, ...],
     interval: str,
     period: str,
@@ -180,6 +253,100 @@ def cached_daily_backtest_v1(
         period=period,
         minimum_score=minimum_score,
     )
+
+
+@st.fragment(run_every="5m")
+def background_monitor_panel() -> None:
+    if not st.session_state.background_monitor_active:
+        return
+
+    st.header("Background monitor", icon=":material/radar:")
+    st.caption(
+        "Runs every five minutes while this browser session remains connected. "
+        "It stops when the session closes or the app host sleeps."
+    )
+    with st.spinner(f"Checking {len(symbols)} symbols for new setups..."):
+        monitor_results, monitor_errors = run_scan(
+            tuple(symbols),
+            interval,
+            period,
+            minimum_score,
+        )
+
+    current_signals = signal_identity_set(monitor_results)
+    previous_signals = st.session_state.background_monitor_previous_signals
+    new_signals = (
+        current_signals
+        if previous_signals is None
+        else current_signals - previous_signals
+    )
+    st.session_state.background_monitor_previous_signals = current_signals
+    st.session_state.background_monitor_last_scan = now_nse()
+    st.session_state.background_monitor_new_signals = (
+        monitor_results[
+            monitor_results.apply(
+                lambda row: (
+                    str(row["symbol"]),
+                    str(row["setup"]),
+                    str(row["direction"]),
+                ) in new_signals,
+                axis=1,
+            )
+        ].copy()
+        if new_signals and not monitor_results.empty
+        else pd.DataFrame()
+    )
+    st.session_state.scan_results = monitor_results
+    st.session_state.scan_errors = monitor_errors
+
+    latest = st.session_state.background_monitor_new_signals
+    if not latest.empty:
+        st.session_state.background_monitor_sound_pending = True
+        st.success(
+            f"{len(latest)} new setup{'s' if len(latest) != 1 else ''} detected.",
+            icon=":material/notifications_active:",
+        )
+        st.dataframe(
+            latest[["symbol", "setup", "direction", "score", "close"]],
+            hide_index=True,
+            alt="New price-action setups found by the background monitor",
+            column_config={
+                "score": st.column_config.ProgressColumn(
+                    "Score",
+                    min_value=0,
+                    max_value=100,
+                ),
+                "close": st.column_config.NumberColumn("Close", format="₹%.2f"),
+            },
+        )
+        if st.session_state.background_monitor_sound_pending:
+            st.audio(notification_tone(), format="audio/wav", autoplay=True)
+            st.caption(
+                "If your browser blocks autoplay, use the audio control above. "
+                "New setups are also listed here."
+            )
+            st.session_state.background_monitor_sound_pending = False
+    elif not monitor_results.empty:
+        st.caption("No new setups since the previous check.")
+        st.dataframe(
+            monitor_results[["symbol", "setup", "direction", "score", "close"]],
+            hide_index=True,
+            alt="Current price-action setups found by the background monitor",
+            column_config={
+                "score": st.column_config.ProgressColumn(
+                    "Score",
+                    min_value=0,
+                    max_value=100,
+                ),
+                "close": st.column_config.NumberColumn("Close", format="₹%.2f"),
+            },
+        )
+    else:
+        st.info("Monitoring is active; no candidates meet the current score threshold.")
+
+    if monitor_errors:
+        with st.expander("Background monitor warnings"):
+            st.write("\n".join(monitor_errors))
 
 
 def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
@@ -218,7 +385,7 @@ if "daily_backtest_settings" not in st.session_state:
 
 if scan:
     with st.spinner(f"Scanning {len(symbols)} NSE symbols..."):
-        st.session_state.scan_results, st.session_state.scan_errors = cached_scan_v4(
+        st.session_state.scan_results, st.session_state.scan_errors = run_scan(
             tuple(symbols),
             interval,
             period,
@@ -448,6 +615,8 @@ elif scan:
 if errors:
     with st.expander("Data and news warnings"):
         st.write("\n".join(errors))
+
+background_monitor_panel()
 
 backtest_results = st.session_state.daily_backtest_results
 backtest_errors = st.session_state.daily_backtest_errors

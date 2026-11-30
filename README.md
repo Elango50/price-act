@@ -26,8 +26,9 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 - Momentum score with transparent evidence
 - Proposed ATR-derived stop and 2R target
 - Candlestick chart for the selected candidate
-- Cached market data refresh every five minutes
+- Fresh market-data retrieval on every screener run
 - Daily historical backtest with next-session-open entries and conservative stop-first exits
+- Optional five-minute background monitoring with new-setup alerts and a soft browser sound attempt
 - Dynamic, per-stock news discovery from Google News and Yahoo Finance
 - VADER headline sentiment and linked news evidence per candidate
 - Responsive candidate cards with setup, direction, score and sentiment styling, plus a compact table view for mobile screens
@@ -61,3 +62,9 @@ historical simulations, not forecasts. yfinance and Streamlit documentation:
 
 - https://ranaroussi.github.io/yfinance/
 - https://docs.streamlit.io/
+
+Each screener run requests fresh data from its provider; market scans are not cached. The
+background monitor runs inside the active Streamlit browser session, not as a server daemon.
+It checks every five minutes while the session remains connected; closing the page or a sleeping
+free host stops the checks. Browser autoplay policies can block the notification tone, in which
+case new setups remain visible in the monitor panel and the audio control can be used manually.
