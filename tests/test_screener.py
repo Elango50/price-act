@@ -115,6 +115,13 @@ def test_nse_symbol_normalization():
     assert to_nse_symbol("hdfcbank.ns") == "HDFCBANK.NS"
 
 
+def test_nifty100_universe_has_100_unique_symbols():
+    assert len(screener.NIFTY50) == 50
+    assert len(screener.NIFTY100) == 100
+    assert len(set(screener.NIFTY100)) == 100
+    assert set(screener.NIFTY50).issubset(screener.NIFTY100)
+
+
 def test_indicator_series_have_expected_lengths():
     frame = trend_frame()
     assert len(true_range(frame)) == len(frame)
@@ -135,6 +142,33 @@ def test_breakout_classification():
     assert result.stop < result.entry_trigger == result.close
     assert result.target1 == pytest.approx(result.entry_trigger + risk)
     assert result.target2 == pytest.approx(result.entry_trigger + 2 * risk)
+
+
+def test_downtrend_pullback_flags_sell_with_symmetric_risk_levels():
+    close = [200 - index * 0.2 for index in range(250)]
+    close[-1] = close[-2] - 1.0
+    open_prices = [value + 0.1 for value in close]
+    frame = pd.DataFrame({
+        "open": open_prices,
+        "high": [value + 0.8 for value in open_prices],
+        "low": [value - 0.9 for value in open_prices],
+        "close": close,
+        "volume": [100000] * len(close),
+    })
+    frame.loc[frame.index[-5], "low"] = close[-1] - 0.2
+    frame.attrs["symbol"] = "TEST"
+
+    result = classify_setup(frame)
+
+    assert result is not None
+    assert result.setup == "Trend pullback"
+    assert result.direction == "Short"
+    assert result.trade_flag == "SELL"
+    assert result.entry_low <= result.entry_high
+    assert result.stop > result.close
+    risk = result.stop - result.close
+    assert result.target1 == pytest.approx(result.close - risk)
+    assert result.target2 == pytest.approx(result.close - 2 * risk)
 
 
 def test_failed_breakout_stays_on_watch_until_signal_low_breaks():

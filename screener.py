@@ -15,15 +15,38 @@ from news_sentiment import search_symbol_news, sentiment_for_symbol
 
 NIFTY50 = [
     "ADANIENT", "ADANIPORTS", "APOLLOHOSP", "ASIANPAINT", "AXISBANK",
-    "BAJAJ-AUTO", "BAJFINANCE", "BAJAJFINSV", "BEL", "BHARTIARTL",
-    "CIPLA", "COALINDIA", "DRREDDY", "EICHERMOT", "ETERNAL",
-    "GRASIM", "HCLTECH", "HDFCBANK", "HDFCLIFE", "HEROMOTOCO",
-    "HINDALCO", "HINDUNILVR", "ICICIBANK", "ITC", "INDUSINDBK",
-    "INFY", "JIOFIN", "JSWSTEEL", "JINDALSTEL", "KOTAKBANK",
-    "LT", "M&M", "MARUTI", "NTPC", "NESTLEIND",
-    "ONGC", "POWERGRID", "RELIANCE", "SBILIFE", "SBIN",
-    "SHRIRAMFIN", "SUNPHARMA", "TCS", "TATACONSUM", "TATAMOTORS",
-    "TATASTEEL", "TECHM", "TRENT", "ULTRACEMCO", "WIPRO",
+    "BSE", "BAJAJ-AUTO", "BAJFINANCE", "BAJAJFINSV", "BEL",
+    "BHARTIARTL", "CIPLA", "COALINDIA", "DRREDDY", "EICHERMOT",
+    "ETERNAL", "GRASIM", "HCLTECH", "HDFCBANK", "HDFCLIFE",
+    "HINDALCO", "HINDUNILVR", "ICICIBANK", "ITC", "INFY",
+    "INDIGO", "JSWSTEEL", "JIOFIN", "KOTAKBANK", "LT",
+    "M&M", "MARUTI", "MAXHEALTH", "NTPC", "NESTLEIND",
+    "ONGC", "POWERGRID", "RELIANCE", "SBILIFE", "SHRIRAMFIN",
+    "SBIN", "SUNPHARMA", "TCS", "TATACONSUM", "TMPV",
+    "TATASTEEL", "TECHM", "TITAN", "TRENT", "ULTRACEMCO",
+]
+
+NIFTY100 = [
+    "ABB", "ADANIENSOL", "ADANIENT", "ADANIGREEN", "ADANIPORTS",
+    "ADANIPOWER", "AMBUJACEM", "APOLLOHOSP", "ASIANPAINT", "AXISBANK",
+    "BAJAJ-AUTO", "BAJFINANCE", "BAJAJFINSV", "BAJAJHLDNG", "BANKBARODA",
+    "BEL", "BHARTIARTL", "BOSCHLTD", "BPCL", "BRITANNIA",
+    "BSE", "CANBK", "CGPOWER", "CHOLAFIN", "CIPLA",
+    "COALINDIA", "CUMMINSIND", "DLF", "DIVISLAB", "DMART",
+    "DRREDDY", "EICHERMOT", "ENRIN", "ETERNAL", "GAIL",
+    "GODREJCP", "GRASIM", "HCLTECH", "HDFCAMC", "HDFCBANK",
+    "HDFCLIFE", "HAL", "HINDALCO", "HINDUNILVR", "HINDZINC",
+    "HYUNDAI", "ICICIBANK", "IDEA", "INDIGO", "INFY",
+    "IOC", "IRFC", "ITC", "JINDALSTEL", "JIOFIN",
+    "JSWSTEEL", "KOTAKBANK", "LT", "LTM", "M&M",
+    "MARUTI", "MAXHEALTH", "MAZDOCK", "MOTHERSON", "MUTHOOTFIN",
+    "NESTLEIND", "NTPC", "ONGC", "PIDILITIND", "PNB",
+    "POLYCAB", "POWERGRID", "POWERINDIA", "PFC", "RELIANCE",
+    "SBILIFE", "SBIN", "SHRIRAMFIN", "SIEMENS", "SOLARINDS",
+    "SUNPHARMA", "TATACAP", "TATACONSUM", "TATAPOWER", "TATASTEEL",
+    "TCS", "TECHM", "TITAN", "TMCV", "TMPV",
+    "TORNTPHARM", "TRENT", "TVSMOTOR", "ULTRACEMCO", "UNIONBANK",
+    "VAML", "VBL", "VEDL", "WIPRO", "ZYDUSLIFE",
 ]
 
 NIFTY_BANK = [
@@ -359,6 +382,7 @@ def classify_setup(frame: pd.DataFrame) -> Setup | None:
     recent_swing_high = float(frame["high"].iloc[-6:-1].max())
     previous_close = float(frame["close"].iloc[-2])
     previous_high = float(frame["high"].iloc[-2])
+    previous_low = float(frame["low"].iloc[-2])
     change_pct = (close / previous_close - 1) * 100
     volume_ratio = (
         float(frame["volume"].iloc[-1])
@@ -573,6 +597,17 @@ def classify_setup(frame: pd.DataFrame) -> Setup | None:
             and close > sma20
             and float(frame["low"].iloc[-1]) >= recent_swing_low
         )
+        prior_highs = frame["high"].iloc[-6:-1]
+        tested_trend_resistance = (
+            sma20 < sma50 < sma200
+            and float(prior_highs.max()) >= sma20 - 0.25 * last_atr
+        )
+        bearish_rejection = (
+            close < open_price
+            and close < previous_low
+            and close < sma20
+            and float(frame["high"].iloc[-1]) <= recent_swing_high
+        )
         if tested_trend_support and bullish_reclaim:
             setup = "Trend pullback"
             direction = "Long"
@@ -588,6 +623,21 @@ def classify_setup(frame: pd.DataFrame) -> Setup | None:
                 "Pullback tested rising averages and reclaimed prior-bar high"
             ]
             invalidation = "Setup invalid if price closes below the pullback swing low"
+        elif tested_trend_resistance and bearish_rejection:
+            setup = "Trend pullback"
+            direction = "Short"
+            trade_flag = "SELL"
+            trade_status = "Triggered"
+            plan_direction = "Short"
+            planned_entry = close
+            entry_trigger = close
+            entry_low = close - 0.1 * last_atr
+            entry_high = close
+            stop = recent_swing_high + 0.1 * last_atr
+            reasons = short_reasons + [
+                "Rally tested falling averages and closed below prior-bar low"
+            ]
+            invalidation = "Setup invalid if price closes above the pullback swing high"
         else:
             reasons = (
                 long_reasons

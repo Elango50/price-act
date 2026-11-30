@@ -13,16 +13,16 @@ D:\trade\.venv\Scripts\python.exe -m streamlit run D:\trade\gemini-book\streamli
 Or run the CLI:
 
 ```powershell
-D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50 --interval 1d --minimum-score 55
+D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty100 --interval 1d --minimum-score 55
 ```
 
 ## Features
 
-- Nifty 50 and Bank Nifty preset universes
+- Nifty 50, Nifty 100, and Bank Nifty preset universes
 - Custom comma-separated NSE symbols
 - Screener minimum score defaults to 55; daily backtest minimum score defaults to 80
 - 30-minute, hourly, and daily bars
-- Breakout, pullback, and failed-breakout reversal labels
+- Breakout, breakdown, trend-pullback, and failed-break reversal labels
 - Momentum score with transparent evidence
 - Proposed ATR-derived stop and 2R target
 - Candlestick chart for the selected candidate
@@ -34,11 +34,16 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 - Responsive candidate cards with BUY, SELL or WATCH flags, scores and sentiment, plus a compact table for mobile screens
 - Premium graphite theme with metallic blue-violet accents, market-session status and highlighted performance metrics
 
+Nifty 50 and Nifty 100 presets use snapshots of the official
+[Nifty 50](https://www.niftyindices.com/IndexConstituent/ind_nifty50list.csv) and
+[Nifty 100](https://www.niftyindices.com/IndexConstituent/ind_nifty100list.csv) constituents.
+Update the symbol lists when index membership changes.
+
 ## Methodology
 
 - Strong uptrend: close above 20-bar average, which is above 50-bar average, which is above 200-bar average.
 - BUY breakout: close exceeds the prior 20-bar high; SELL breakdown: close falls below the prior 20-bar low.
-- BUY pullback: an established rising-average trend tests support and reclaims the previous bar's high.
+- Trend pullbacks: BUY after an established rising-average trend tests support and reclaims the previous bar's high; SELL uses the mirror conditions in a falling-average trend after resistance rejection below the previous bar's low.
 - Failed upside break: a bearish bar breaks above the prior 20-bar high but closes back below it. It remains WATCH until a later bar breaks the signal bar's low, then becomes SELL. A failed downside break uses the mirrored conditions and becomes BUY only after price breaks the signal bar's high.
 - Directional BUY and SELL flags include a proposed entry, invalidation stop and targets calculated as 1R and 2R from planned entry. WATCH setups without a valid direction show no trade levels.
 - Volume confirmation: current bar volume versus 20-bar average.

@@ -11,6 +11,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from screener import (
+    NIFTY100,
     NIFTY50,
     NIFTY_BANK,
     backtest_daily_symbols,
@@ -155,6 +156,14 @@ st.html("""
 </style>
 """)
 
+universe = st.segmented_control(
+    "Universe",
+    ["Nifty 50", "Nifty 100", "Bank Nifty", "Custom"],
+    default="Nifty 50",
+    width="stretch",
+    wrap=True,
+)
+
 with st.container(key="screener-hero"):
     st.caption("NSE MARKET DESK · PRICE-ACTION RESEARCH")
     st.title("Price action, planned.", icon=":material/candlestick_chart:")
@@ -242,12 +251,7 @@ def stop_background_monitor() -> None:
 
 with st.sidebar:
     st.header("Workspace")
-    st.caption("Configure the universe and research window.")
-    universe = st.segmented_control(
-        "Universe",
-        ["Nifty 50", "Bank Nifty", "Custom"],
-        default="Nifty 50",
-    )
+    st.caption("Configure scan settings and custom symbols.")
     if universe == "Custom":
         custom_text = st.text_area(
             "Symbols",
@@ -257,6 +261,8 @@ with st.sidebar:
         symbols = [item.strip() for item in custom_text.split(",") if item.strip()]
     elif universe == "Bank Nifty":
         symbols = NIFTY_BANK
+    elif universe == "Nifty 100":
+        symbols = NIFTY100
     else:
         symbols = NIFTY50
 
