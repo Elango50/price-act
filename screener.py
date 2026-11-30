@@ -1,0 +1,320 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+import yfinance as yf
+
+
+NIFTY50 = [
+    "ADANIENT", "ADANIPORTS", "APOLLOHOSP", "ASIANPAINT", "AXISBANK",
+    "BAJAJ-AUTO", "BAJFINANCE", "BAJAJFINSV", "BEL", "BHARTIARTL",
+    "CIPLA", "COALINDIA", "DRREDDY", "EICHERMOT", "ETERNAL",
+    "GRASIM", "HCLTECH", "HDFCBANK", "HDFCLIFE", "HEROMOTOCO",
+    "HINDALCO", "HINDUNILVR", "ICICIBANK", "ITC", "INDUSINDBK",
+    "INFY", "JIOFIN", "JSWSTEEL", "JINDALSTEL", "KOTAKBANK",
+    "LT", "M&M", "MARUTI", "NTPC", "NESTLEIND",
+    "ONGC", "POWERGRID", "RELIANCE", "SBILIFE", "SBIN",
+    "SHRIRAMFIN", "SUNPHARMA", "TCS", "TATACONSUM", "TATAMOTORS",
+    "TATASTEEL", "TECHM", "TRENT", "ULTRACEMCO", "WIPRO",
+]
+
+NIFTY_BANK = [
+    "AXISBANK", "BANDHANBNK", "BANKBARODA", "CANBK", "FEDERALBNK",
+    "HDFCBANK", "ICICIBANK", "IDFCFIRSTB", "INDUSINDBK", "KOTAKBANK",
+    "PNB", "SBIN",
+]
+
+NSE_TZ = ZoneInfo("Asia/Kolkata")
+
+
+def now_nse() -> datetime:
+    return datetime.now(NSE_TZ)
+
+
+def normalize_market_index(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    frame = frame.copy()
+    index = pd.DatetimeIndex(frame.index)
+    if index.tz is None:
+        frame.index = index.tz_localize(NSE_TZ, nonexistent="shift_forward", ambiguous="NaT")
+    else:
+        frame.index = index.tz_convert(NSE_TZ)
+    return frame
+
+
+@dataclass
+class Setup:
+    symbol: str
+    setup: str
+    score: int
+    direction: str
+    close: float
+    change_pct: float
+    volume_ratio: float
+    atr: float
+    entry_low: float
+    entry_high: float
+    stop: float
+    target1: float
+    target2: float
+    invalidation: str
+    exit_rule: str
+    trend: str
+    reason: str
+
+
+def to_nse_symbol(value: str) -> str:
+    value = value.strip().upper()
+    if not value:
+        return ""
+    if "." in value:
+        return value
+    if value.endswith(".NS") or value.endswith(".BO"):
+        return value
+    return f"{value}.NS"
+
+
+def normalize_ohlcv(frame: pd.DataFrame) -> pd.DataFrame:
+    if frame.empty:
+        return frame
+    frame = frame.copy()
+    frame.columns = [str(column).lower() for column in frame.columns]
+    required = {"open", "high", "low", "close"}
+    if not required.issubset(frame.columns):
+        return pd.DataFrame()
+    frame = frame[
+        [column for column in ("open", "high", "low", "close", "volume") if column in frame.columns]
+    ].sort_index()
+    if "volume" in frame.columns:
+        frame["volume"] = pd.to_numeric(frame["volume"], errors="coerce").fillna(0)
+    else:
+        frame["volume"] = 0
+    for column in ("open", "high", "low", "close"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    frame = frame.dropna(subset=["open", "high", "low", "close"])
+    return normalize_market_index(frame)
+
+
+def fetch_history(symbol: str, interval: str = "1d", period: str = "1y") -> pd.DataFrame:
+    try:
+        frame = yf.Ticker(symbol).history(
+            period=period,
+            interval=interval,
+            auto_adjust=True,
+            actions=False,
+        )
+    except Exception:
+        return pd.DataFrame()
+    return normalize_ohlcv(frame)
+
+
+def true_range(frame: pd.DataFrame) -> pd.Series:
+    previous_close = frame["close"].shift(1)
+    return pd.concat(
+        [
+            frame["high"] - frame["low"],
+            (frame["high"] - previous_close).abs(),
+            (frame["low"] - previous_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+
+
+def atr(frame: pd.DataFrame, periods: int = 14) -> pd.Series:
+    return true_range(frame).rolling(periods).mean()
+
+
+def adx(frame: pd.DataFrame, periods: int = 14) -> pd.Series:
+    high = frame["high"]
+    low = frame["low"]
+    plus_dm = high.diff()
+    minus_dm = -low.diff()
+    plus_dm = plus_dm.where((plus_dm > minus_dm) & (plus_dm > 0), 0.0)
+    minus_dm = minus_dm.where((minus_dm > plus_dm) & (minus_dm > 0), 0.0)
+    tr = true_range(frame)
+    trn = tr.rolling(periods).sum()
+    plus_di = 100 * (plus_dm.rolling(periods).sum() / trn)
+    minus_di = 100 * (minus_dm.rolling(periods).sum() / trn)
+    dx = 100 * ((plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan))
+    return dx.rolling(periods).mean().fillna(0)
+
+
+def sma(frame: pd.DataFrame, periods: int) -> pd.Series:
+    return frame["close"].rolling(periods).mean()
+
+
+def classify_setup(frame: pd.DataFrame) -> Setup | None:
+    if len(frame) < 220:
+        return None
+
+    symbol = str(frame.attrs.get("symbol", ""))
+    close = float(frame["close"].iloc[-1])
+    open_price = float(frame["open"].iloc[-1])
+    last_atr = float(atr(frame).iloc[-1])
+    if not np.isfinite(last_atr) or last_atr <= 0:
+        return None
+
+    sma20 = float(sma(frame, 20).iloc[-1])
+    sma50 = float(sma(frame, 50).iloc[-1])
+    sma200 = float(sma(frame, 200).iloc[-1])
+    prior20_high = float(frame["high"].iloc[-21:-1].max())
+    prior20_low = float(frame["low"].iloc[-21:-1].min())
+    recent_swing_low = float(frame["low"].iloc[-6:-1].min())
+    previous_close = float(frame["close"].iloc[-2])
+    change_pct = (close / previous_close - 1) * 100
+    volume_ratio = (
+        float(frame["volume"].iloc[-1])
+        / float(frame["volume"].iloc[-21:-1].replace(0, np.nan).mean())
+    )
+    if not np.isfinite(volume_ratio):
+        volume_ratio = 0.0
+    trend_strength = float(adx(frame).iloc[-1])
+
+    if close > sma20 > sma50 > sma200:
+        trend = "Strong uptrend"
+    elif close > sma50:
+        trend = "Upside bias"
+    elif close < sma20 < sma50 < sma200:
+        trend = "Strong downtrend"
+    elif close < sma50:
+        trend = "Downside bias"
+    else:
+        trend = "Range"
+
+    score = 0
+    reasons: list[str] = []
+
+    if close > sma20:
+        score += 12
+        reasons.append("Close above 20-bar average")
+    if sma20 > sma50:
+        score += 12
+        reasons.append("20-bar average above 50-bar average")
+    if close > sma200:
+        score += 10
+        reasons.append("Close above 200-bar average")
+    if close >= prior20_high:
+        score += 25
+        reasons.append("Breakout above prior 20-bar high")
+    if change_pct >= 1.0:
+        score += 12
+        reasons.append("Recent bar change >= 1%")
+    if volume_ratio >= 1.5:
+        score += 18
+        reasons.append("Volume >= 1.5x 20-bar average")
+    elif volume_ratio >= 1.2:
+        score += 10
+        reasons.append("Volume >= 1.2x 20-bar average")
+    if trend_strength >= 25:
+        score += 11
+        reasons.append("Trend strength (ADX) >= 25")
+
+    # Pullback requires an established uptrend and a close back above the 20-bar average.
+    pullback = (
+        close > sma50
+        and close > sma200
+        and sma20 > sma50
+        and float(frame["low"].iloc[-1]) >= recent_swing_low
+    )
+
+    if close >= prior20_high:
+        setup = "20-bar breakout"
+        direction = "Long"
+        entry_low = prior20_high
+        entry_high = prior20_high + 0.1 * last_atr
+        stop = max(recent_swing_low, close - 2 * last_atr)
+    elif pullback:
+        setup = "Trend pullback"
+        direction = "Long"
+        entry_low = min(sma20 - 0.25 * last_atr, close)
+        entry_high = sma20 + 0.25 * last_atr
+        stop = recent_swing_low - 0.1 * last_atr
+        reasons.insert(0, "Pullback holds above prior swing low")
+        score += 8
+    else:
+        setup = "Watch / no clear setup"
+        direction = "Long"
+        entry_low = close
+        entry_high = close + 0.1 * last_atr
+        stop = close - 2 * last_atr
+
+    # Failed breakout/reversal signal: prior 20-bar high was exceeded earlier,
+    # but today's bar closed back inside the prior range.
+    recent = frame.iloc[-3:]
+    failed_breakout = (
+        recent["high"].max() > prior20_high
+        and close < prior20_high
+        and close < open_price
+    )
+    if failed_breakout:
+        setup = "Failed breakout reversal"
+        direction = "Short"
+        entry_low = prior20_low
+        entry_high = close
+        stop = float(recent["high"].max()) + 0.1 * last_atr
+        score = min(100, score + 16)
+        reasons.insert(0, "Failed breakout closed back inside range")
+
+    if direction == "Short":
+        risk = stop - close
+        target1 = close - max(risk, 0.5 * last_atr)
+        target2 = close - 2 * max(risk, 0.5 * last_atr)
+        invalidation = "Exit or cover if a later bar closes above the failed-breakout high"
+        exit_rule = "Trim 50% at 1R; trail the balance below lower highs and exit below 20-bar average"
+    else:
+        risk = close - stop
+        target1 = close + max(risk, 0.5 * last_atr)
+        target2 = close + 2 * max(risk, 0.5 * last_atr)
+        invalidation = "Cancel or exit if a later bar closes below the setup stop"
+        exit_rule = "Trim 50% at 1R; trail the balance under the 20-bar average or latest swing low"
+    score = min(100, max(0, score))
+    return Setup(
+        symbol=symbol,
+        setup=setup,
+        score=score,
+        direction=direction,
+        close=close,
+        change_pct=change_pct,
+        volume_ratio=volume_ratio,
+        atr=last_atr,
+        entry_low=entry_low,
+        entry_high=entry_high,
+        stop=stop,
+        target1=target1,
+        target2=target2,
+        invalidation=invalidation,
+        exit_rule=exit_rule,
+        trend=trend,
+        reason="; ".join(reasons) if reasons else "Insufficient confirming evidence",
+    )
+
+
+def scan_symbols(
+    symbols: Iterable[str],
+    interval: str = "1d",
+    period: str = "1y",
+    minimum_score: int = 55,
+) -> tuple[pd.DataFrame, list[str]]:
+    rows: list[Setup] = []
+    errors: list[str] = []
+    for raw_symbol in symbols:
+        symbol = to_nse_symbol(raw_symbol)
+        frame = fetch_history(symbol, interval=interval, period=period)
+        if frame.empty:
+            errors.append(f"{symbol}: no data")
+            continue
+        frame.attrs["symbol"] = symbol.removesuffix(".NS")
+        result = classify_setup(frame)
+        if result and result.score >= minimum_score:
+            rows.append(result)
+
+    if not rows:
+        return pd.DataFrame(), errors
+    frame = pd.DataFrame([row.__dict__ for row in sorted(rows, key=lambda item: item.score, reverse=True)])
+    return frame, errors
