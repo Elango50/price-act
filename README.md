@@ -26,6 +26,8 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 - Proposed ATR-derived stop and 2R target
 - Candlestick chart for the selected candidate
 - Cached market data refresh every five minutes
+- Dynamic, per-stock news discovery from Google News and Yahoo Finance
+- VADER headline sentiment and linked news evidence per candidate
 
 ## Methodology
 
@@ -34,10 +36,15 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 - Pullback: established uptrend with close holding above the 20-bar average.
 - Failed breakout reversal: a recent bar reaches above the prior range high but closes back inside and bearish.
 - Volume confirmation: current bar volume versus 20-bar average.
+- News sentiment: VADER scores dynamically discovered, symbol-matched headlines; sentiment is shown separately and does not change the technical score.
 - Risk: 2R target; proposed stops adapt to recent swing levels and ATR.
 
 These are heuristics, not a promise of profitability. The user should verify price quality,
 auction/market context, earnings and corporate actions, spreads, liquidity, gap risk, and position sizing.
+VADER is a lightweight general-purpose sentiment model rather than a finance-specific model.
+Headlines are discovered for each qualifying ticker and matched using known company aliases;
+provider coverage, false matches, context, sarcasm, and financial-language nuances can affect results.
+News sentiment is an additional research signal, not investment advice.
 
 ## Data
 

@@ -3,10 +3,8 @@ from __future__ import annotations
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-import yfinance as yf
 
 from screener import (
-    NSE_TZ,
     NIFTY50,
     NIFTY_BANK,
     fetch_history,
@@ -75,8 +73,18 @@ with st.sidebar:
     )
 
 @st.cache_data(ttl="5m", max_entries=100)
-def cached_scan_v2(symbols: tuple[str, ...], interval: str, period: str, minimum_score: int):
-    return scan_symbols(symbols, interval=interval, period=period, minimum_score=minimum_score)
+def cached_scan_v4(
+    symbols: tuple[str, ...],
+    interval: str,
+    period: str,
+    minimum_score: int,
+):
+    return scan_symbols(
+        symbols,
+        interval=interval,
+        period=period,
+        minimum_score=minimum_score,
+    )
 
 
 def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
@@ -91,6 +99,11 @@ def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
         "target2": results["target"] if "target" in results else results["close"],
         "invalidation": "Cancel or exit if the setup stop is breached",
         "exit_rule": "Trim at 1R and trail the balance",
+        "news_sentiment": "No matching news",
+        "news_score": None,
+        "news_count": 0,
+        "news_summary": "",
+        "news_articles": [[] for _ in results.index],
     }
     for column, fallback in defaults.items():
         if column not in results:
@@ -100,7 +113,7 @@ def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
 
 if scan:
     with st.spinner(f"Scanning {len(symbols)} NSE symbols..."):
-        results, errors = cached_scan_v2(tuple(symbols), interval, period, minimum_score)
+        results, errors = cached_scan_v4(tuple(symbols), interval, period, minimum_score)
 else:
     results, errors = pd.DataFrame(), []
 
@@ -129,7 +142,8 @@ if not results.empty:
         [
             "symbol", "setup", "direction", "score", "close", "change_pct",
             "volume_ratio", "atr", "entry_low", "entry_high", "stop",
-            "target1", "target2", "trend", "invalidation", "exit_rule", "reason",
+            "target1", "target2", "news_sentiment", "news_score", "news_count",
+            "news_summary", "trend", "invalidation", "exit_rule", "reason",
         ]
     ].rename(columns={
         "symbol": "Symbol",
@@ -145,6 +159,10 @@ if not results.empty:
         "stop": "Stop / invalidation",
         "target1": "1R target",
         "target2": "2R target",
+        "news_sentiment": "News sentiment",
+        "news_score": "News score",
+        "news_count": "News items",
+        "news_summary": "Headline evidence",
         "trend": "Trend",
         "invalidation": "Invalidation",
         "exit_rule": "Exit rule",
@@ -166,6 +184,7 @@ if not results.empty:
             "Stop / invalidation": st.column_config.NumberColumn(format="₹%.2f"),
             "1R target": st.column_config.NumberColumn(format="₹%.2f"),
             "2R target": st.column_config.NumberColumn(format="₹%.2f"),
+            "News score": st.column_config.NumberColumn(format="%.1f"),
         },
     )
 
@@ -173,6 +192,26 @@ if not results.empty:
         "Chart a candidate",
         display["Symbol"].tolist(),
     )
+    selected_row = results.loc[results["symbol"] == selected].iloc[0]
+    with st.expander(f"News sentiment and headlines for {selected}"):
+        st.caption(
+            f"{selected_row['news_sentiment']} sentiment "
+            f"(score {selected_row['news_score'] if pd.notna(selected_row['news_score']) else 'n/a'}; "
+            f"{selected_row['news_count']} matching items). VADER scores headlines discovered "
+            "from Yahoo Finance and Google News; it does not alter the technical setup score."
+        )
+        for article_index, article in enumerate(selected_row.get("news_articles", [])):
+            st.caption(f"{article['source']} · {article['published']}")
+            if article["link"].startswith(("https://", "http://")):
+                st.link_button(
+                    article["title"],
+                    article["link"],
+                    key=f"news_{selected}_{article_index}",
+                )
+            else:
+                st.write(article["title"])
+        if not selected_row.get("news_articles"):
+            st.write("No matching headlines found in the selected feeds.")
     chart_frame = fetch_history(
         to_nse_symbol(selected),
         interval=interval,
@@ -192,7 +231,6 @@ if not results.empty:
                 )
             ]
         )
-        selected_row = results.loc[results["symbol"] == selected].iloc[0]
         level_shapes = [
             dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_low"]), line=dict(color="#2ca58d", width=1, dash="dot")),
             dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_high"]), y1=float(selected_row["entry_high"]), line=dict(color="#2ca58d", width=1, dash="dot")),
@@ -220,7 +258,7 @@ elif scan:
     st.info("No candidate passed the selected score threshold.")
 
 if errors:
-    with st.expander("Data warnings"):
+    with st.expander("Data and news warnings"):
         st.write("\n".join(errors))
 
 st.caption(

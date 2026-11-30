@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Iterable
 from datetime import datetime
@@ -8,6 +9,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 import yfinance as yf
+
+from news_sentiment import search_symbol_news, sentiment_for_symbol
 
 
 NIFTY50 = [
@@ -316,5 +319,17 @@ def scan_symbols(
 
     if not rows:
         return pd.DataFrame(), errors
-    frame = pd.DataFrame([row.__dict__ for row in sorted(rows, key=lambda item: item.score, reverse=True)])
+
+    ordered_rows = sorted(rows, key=lambda item: item.score, reverse=True)
+    with ThreadPoolExecutor(max_workers=min(4, len(ordered_rows))) as executor:
+        news_results = list(executor.map(search_symbol_news, [row.symbol for row in ordered_rows]))
+
+    result_rows = []
+    for row, (news_items, news_errors) in zip(ordered_rows, news_results):
+        errors.extend(news_errors)
+        result_rows.append({
+            **row.__dict__,
+            **sentiment_for_symbol(row.symbol, news_items),
+        })
+    frame = pd.DataFrame(result_rows)
     return frame, errors
