@@ -156,6 +156,11 @@ if "background_monitor_new_signals" not in st.session_state:
 if "background_monitor_sound_pending" not in st.session_state:
     st.session_state.background_monitor_sound_pending = False
 
+
+def stop_background_monitor() -> None:
+    st.session_state.background_monitor_active = False
+
+
 with st.sidebar:
     st.header("Workspace")
     st.caption("Configure the universe and research window.")
@@ -195,12 +200,12 @@ with st.sidebar:
         5,
     )
     if st.session_state.background_monitor_active:
-        if st.button(
+        st.button(
             "Stop background monitor",
             icon=":material/stop_circle:",
             width="stretch",
-        ):
-            st.session_state.background_monitor_active = False
+            on_click=stop_background_monitor,
+        )
         st.caption("Monitoring every 5 minutes while this app session stays open.")
     elif st.button(
         "Start background monitor",
@@ -616,7 +621,8 @@ if errors:
     with st.expander("Data and news warnings"):
         st.write("\n".join(errors))
 
-background_monitor_panel()
+if st.session_state.background_monitor_active:
+    background_monitor_panel()
 
 backtest_results = st.session_state.daily_backtest_results
 backtest_errors = st.session_state.daily_backtest_errors
