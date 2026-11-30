@@ -58,6 +58,27 @@ st.html("""
 .st-key-screener-hero [data-testid="stCaptionContainer"] {
     color: #b6bfdc;
 }
+.st-key-first-scan-panel {
+    background: linear-gradient(145deg, #151823 0%, #11131b 100%);
+    border: 1px solid #34394d;
+    border-radius: 18px;
+    padding: 1.25rem 1.35rem 1.35rem;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
+}
+.st-key-first-scan-panel h3 {
+    color: #f0f2fb;
+    letter-spacing: -0.02em;
+}
+[class*="st-key-research-step-"] {
+    height: 100%;
+    background: linear-gradient(155deg, #1d2030 0%, #171923 100%);
+    border: 1px solid #34394d;
+    border-radius: 13px;
+    padding: 0.9rem;
+}
+[class*="st-key-research-step-"] p {
+    color: #c1c6d8;
+}
 .st-key-backtest-metrics [data-testid="stMetric"] {
     background: linear-gradient(145deg, #191b24, #202332);
     border: 1px solid #303447;
@@ -135,9 +156,10 @@ st.html("""
 """)
 
 with st.container(key="screener-hero"):
-    st.title("Price action, with a plan", icon=":material/candlestick_chart:")
+    st.caption("NSE MARKET DESK · PRICE-ACTION RESEARCH")
+    st.title("Price action, planned.", icon=":material/candlestick_chart:")
     st.markdown(
-        "NSE momentum research across breakouts, pullbacks, and failed-breakout reversals."
+        "Breakouts, pullbacks, and failed breaks—scored with a clear risk plan."
     )
     with st.container(horizontal=True, vertical_alignment="center"):
         st.badge(
@@ -148,16 +170,31 @@ with st.container(key="screener-hero"):
         st.caption(
             f"NSE market time · {nse_now.strftime('%d %b %Y, %H:%M:%S')} IST"
         )
-        st.caption("Yahoo Finance · fresh request per scan · provider delays possible")
+    st.caption("Yahoo Finance · fetched on each scan · provider delays possible")
 
 
-def signal_identity_set(results: pd.DataFrame) -> set[tuple[str, str, str]]:
+def signal_identity_set(
+    results: pd.DataFrame,
+) -> set[tuple[str, str, str, str]]:
     required = {"symbol", "setup", "direction"}
     if results.empty or not required.issubset(results.columns):
         return set()
+    trade_flags = (
+        results["trade_flag"].astype(str)
+        if "trade_flag" in results
+        else pd.Series("WATCH", index=results.index)
+    )
     return {
-        (str(row.symbol), str(row.setup), str(row.direction))
-        for row in results[["symbol", "setup", "direction"]].itertuples(index=False)
+        (
+            str(row.symbol),
+            str(row.setup),
+            str(row.direction),
+            str(trade_flag),
+        )
+        for row, trade_flag in zip(
+            results[["symbol", "setup", "direction"]].itertuples(index=False),
+            trade_flags,
+        )
     }
 
 
@@ -351,11 +388,18 @@ def background_monitor_panel() -> None:
         minimum_score,
         progress_callback=update_progress,
     )
+    monitor_results = ensure_trade_level_columns(monitor_results)
 
     current_signals = signal_identity_set(monitor_results)
     previous_signals = st.session_state.background_monitor_previous_signals
+    previous_signals_are_legacy = previous_signals is not None and any(
+        len(signal) != 4 or signal[3] not in {"BUY", "SELL", "WATCH"}
+        for signal in previous_signals
+    )
     new_signals = (
-        current_signals
+        set()
+        if previous_signals_are_legacy
+        else current_signals
         if previous_signals is None
         else current_signals - previous_signals
     )
@@ -367,13 +411,14 @@ def background_monitor_panel() -> None:
         f"Last completed check: "
         f"{st.session_state.background_monitor_last_scan.strftime('%d %b %Y, %H:%M:%S')} IST"
     )
-    st.session_state.background_monitor_new_signals = (
+    new_signal_rows = (
         monitor_results[
             monitor_results.apply(
                 lambda row: (
                     str(row["symbol"]),
                     str(row["setup"]),
                     str(row["direction"]),
+                    str(row.get("trade_flag", "WATCH")),
                 ) in new_signals,
                 axis=1,
             )
@@ -381,21 +426,45 @@ def background_monitor_panel() -> None:
         if new_signals and not monitor_results.empty
         else pd.DataFrame()
     )
+    if not new_signal_rows.empty and "trade_flag" in new_signal_rows:
+        new_signal_rows = new_signal_rows[
+            new_signal_rows["trade_flag"].isin(["BUY", "SELL"])
+        ].copy()
+    st.session_state.background_monitor_new_signals = new_signal_rows
     st.session_state.scan_results = monitor_results
     st.session_state.scan_errors = monitor_errors
 
     latest = st.session_state.background_monitor_new_signals
     if not latest.empty:
         st.session_state.background_monitor_sound_pending = True
+        buy_count = int((latest["trade_flag"] == "BUY").sum())
+        sell_count = int((latest["trade_flag"] == "SELL").sum())
+        notification = (
+            f"New trade flags: {buy_count} BUY · {sell_count} SELL."
+        )
         st.success(
-            f"{len(latest)} new setup{'s' if len(latest) != 1 else ''} detected.",
+            notification,
             icon=":material/notifications_active:",
         )
         st.dataframe(
-            latest[["symbol", "setup", "direction", "score", "close"]],
+            latest[
+                [
+                    "symbol",
+                    "setup",
+                    "trade_flag",
+                    "entry_trigger",
+                    "score",
+                    "close",
+                ]
+            ],
             hide_index=True,
-            alt="New price-action setups found by the background monitor",
+            alt="New price-action setups and confirmed trade triggers",
             column_config={
+                "trade_flag": st.column_config.TextColumn("Signal"),
+                "entry_trigger": st.column_config.NumberColumn(
+                    "Entry trigger",
+                    format="₹%.2f",
+                ),
                 "score": st.column_config.ProgressColumn(
                     "Score",
                     min_value=0,
@@ -412,12 +481,37 @@ def background_monitor_panel() -> None:
             )
             st.session_state.background_monitor_sound_pending = False
     elif not monitor_results.empty:
-        st.caption("No new setups since the previous check.")
+        watch_count = int(
+            (
+                monitor_results["trade_flag"] == "WATCH"
+            ).sum()
+        )
+        if watch_count:
+            st.caption(
+                f"{watch_count} candidate{'s' if watch_count != 1 else ''} on WATCH; "
+                "no new BUY or SELL flags."
+            )
+        else:
+            st.caption("No new BUY or SELL flags since the previous check.")
         st.dataframe(
-            monitor_results[["symbol", "setup", "direction", "score", "close"]],
+            monitor_results[
+                [
+                    "symbol",
+                    "setup",
+                    "trade_flag",
+                    "entry_trigger",
+                    "score",
+                    "close",
+                ]
+            ],
             hide_index=True,
-            alt="Current price-action setups found by the background monitor",
+            alt="Current price-action setups and trade status",
             column_config={
+                "trade_flag": st.column_config.TextColumn("Signal"),
+                "entry_trigger": st.column_config.NumberColumn(
+                    "Entry trigger",
+                    format="₹%.2f",
+                ),
                 "score": st.column_config.ProgressColumn(
                     "Score",
                     min_value=0,
@@ -439,13 +533,17 @@ def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
     if results.empty:
         return results
     defaults = {
-        "direction": "Long",
-        "entry_low": results["close"] if "close" in results else 0.0,
-        "entry_high": results["close"] if "close" in results else 0.0,
-        "target1": results["target"] if "target" in results else results["close"],
-        "target2": results["target"] if "target" in results else results["close"],
+        "direction": "Neutral",
+        "entry_low": None,
+        "entry_high": None,
+        "stop": None,
+        "target1": None,
+        "target2": None,
         "invalidation": "Cancel or exit if the setup stop is breached",
         "exit_rule": "Trim at 1R and trail the balance",
+        "trade_status": "—",
+        "entry_trigger": None,
+        "trade_flag": "WATCH",
         "news_sentiment": "No matching news",
         "news_score": None,
         "news_count": 0,
@@ -456,6 +554,10 @@ def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
         if column not in results:
             results[column] = fallback
     return results
+
+
+def format_price(value: object) -> str:
+    return f"₹{float(value):.2f}" if pd.notna(value) else "—"
 
 
 if "scan_results" not in st.session_state:
@@ -502,11 +604,56 @@ errors = st.session_state.scan_errors
 
 results = ensure_trade_level_columns(results)
 
+if results.empty and st.session_state.scan_last_updated is None:
+    with st.container(key="first-scan-panel"):
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.badge(
+                "YOUR RESEARCH WORKFLOW",
+                icon=":material/auto_graph:",
+                color="violet",
+            )
+            st.caption("Three steps from market structure to a defined plan")
+        st.subheader("Find the setup. Know the risk.")
+        st.caption(
+            "Choose a universe and timeframe in Workspace, then run a fresh scan. "
+            "Only candidates meeting your score threshold are shown."
+        )
+        with st.grid("auto", min_column_width=170, gap="small"):
+            with st.container(key="research-step-discover"):
+                st.caption("01 · DISCOVER")
+                st.markdown("**Read the structure**")
+                st.caption(
+                    "Scan for breakouts, trend pullbacks, and failed-break reversals."
+                )
+            with st.container(key="research-step-validate"):
+                st.caption("02 · VALIDATE")
+                st.markdown("**Review the evidence**")
+                st.caption(
+                    "Use the score, trend context, and matching headlines as a checklist."
+                )
+            with st.container(key="research-step-plan"):
+                st.caption("03 · PLAN")
+                st.markdown("**Define the trade**")
+                st.caption(
+                    "Review the proposed entry zone, invalidation stop, and 1R / 2R targets."
+                )
+
 if not results.empty:
     st.header("Market candidates", icon=":material/monitoring:")
     st.caption(
         f"{len(results)} candidates meet the score threshold of {minimum_score}."
     )
+    st.caption(
+        "Score measures technical evidence, not trade direction. BUY/SELL require a "
+        "confirmed price-action entry; otherwise the candidate remains WATCH."
+    )
+    if results["setup"].isin(
+        {"Failed breakout reversal", "Failed breakdown reversal"}
+    ).any():
+        st.caption(
+            "Failed-break candidates stay on WATCH until price breaks the signal "
+            "bar's opposite extreme; confirmation changes the flag to BUY or SELL."
+        )
     if st.session_state.scan_last_updated is not None:
         st.caption(
             "Last data request completed: "
@@ -514,25 +661,13 @@ if not results.empty:
             "Yahoo Finance may delay quotes; this is not guaranteed real-time data."
         )
     kpi_row = st.container(horizontal=True)
-    kpi_row.metric("Candidates", len(results), border=True, height="stretch")
-    kpi_row.metric(
-        "Breakouts",
-        int((results["setup"] == "20-bar breakout").sum()),
-        border=True,
-        height="stretch",
-    )
-    kpi_row.metric(
-        "Pullbacks",
-        int((results["setup"] == "Trend pullback").sum()),
-        border=True,
-        height="stretch",
-    )
-    kpi_row.metric(
-        "Reversals",
-        int((results["setup"] == "Failed breakout reversal").sum()),
-        border=True,
-        height="stretch",
-    )
+    for trade_flag in ("BUY", "SELL", "WATCH"):
+        kpi_row.metric(
+            trade_flag,
+            int((results["trade_flag"] == trade_flag).sum()),
+            border=True,
+            height="stretch",
+        )
 
     results_view = st.segmented_control(
         "Results view",
@@ -547,9 +682,24 @@ if not results.empty:
             "Setup": results["setup"],
             "Score": results["score"],
             "Close": results["close"],
-            "Entry zone": [
-                f"₹{low:.2f}–₹{high:.2f}"
-                for low, high in zip(results["entry_low"], results["entry_high"])
+            "Signal": results["trade_flag"],
+            "Entry / trigger": [
+                (
+                    f"{row.trade_flag} "
+                    f"{'below' if row.setup == 'Failed breakout reversal' else 'above'} "
+                    f"₹{row.entry_trigger:.2f}"
+                    if row.setup in {
+                        "Failed breakout reversal",
+                        "Failed breakdown reversal",
+                    }
+                    and pd.notna(row.entry_trigger)
+                    else (
+                        f"₹{row.entry_low:.2f}–₹{row.entry_high:.2f}"
+                        if pd.notna(row.entry_low) and pd.notna(row.entry_high)
+                        else "—"
+                    )
+                )
+                for row in results.itertuples()
             ],
             "Stop": results["stop"],
             "2R target": results["target2"],
@@ -572,9 +722,13 @@ if not results.empty:
                 score = int(candidate["score"])
                 setup_colors = {
                     "20-bar breakout": "green",
+                    "20-bar breakdown": "red",
                     "Trend pullback": "blue",
                     "Failed breakout reversal": "violet",
+                    "Failed breakdown reversal": "violet",
+                    "Watch / no clear setup": "gray",
                 }
+                flag_colors = {"BUY": "green", "SELL": "red", "WATCH": "orange"}
                 sentiment_colors = {
                     "Positive": "green",
                     "Negative": "red",
@@ -596,14 +750,35 @@ if not results.empty:
                             str(candidate["setup"]),
                             color=setup_colors.get(candidate["setup"], "gray"),
                         )
-                        direction_color = (
-                            "green" if candidate["direction"] == "Long" else "red"
-                        )
                         st.badge(
-                            str(candidate["direction"]),
-                            color=direction_color,
+                            str(candidate["trade_flag"]),
+                            icon={
+                                "BUY": ":material/trending_up:",
+                                "SELL": ":material/trending_down:",
+                                "WATCH": ":material/pending:",
+                            }.get(candidate["trade_flag"]),
+                            color=flag_colors.get(candidate["trade_flag"], "gray"),
                         )
-                    st.progress(score, text="Signal strength")
+                    if candidate["setup"] in {
+                        "Failed breakout reversal",
+                        "Failed breakdown reversal",
+                    }:
+                        if pd.notna(candidate["entry_trigger"]):
+                            trigger_direction = (
+                                "below" if candidate["direction"] == "Short" else "above"
+                            )
+                            trigger_message = (
+                                f"{candidate['trade_flag']} trigger {trigger_direction}"
+                                if candidate["trade_flag"] != "WATCH"
+                                else f"Waiting for a break {trigger_direction}"
+                            )
+                            st.caption(
+                                f"{trigger_message} "
+                                f"₹{candidate['entry_trigger']:.2f}."
+                            )
+                        else:
+                            st.caption("Run a fresh scan to calculate the short trigger.")
+                    st.progress(score, text="Price-action evidence")
                     st.caption(
                         f"{candidate['trend']} · "
                         f"{int(candidate['news_count'])} matching headlines"
@@ -616,29 +791,95 @@ if not results.empty:
                             color=sentiment_colors.get(news_sentiment, "gray"),
                         )
                     with st.container(horizontal=True):
-                        st.metric(
-                            "Entry zone",
-                            f"₹{candidate['entry_low']:.2f}–₹{candidate['entry_high']:.2f}",
+                        is_reversal = candidate["setup"] in {
+                            "Failed breakout reversal",
+                            "Failed breakdown reversal",
+                        } and pd.notna(candidate["entry_trigger"])
+                        has_entry_zone = (
+                            pd.notna(candidate["entry_low"])
+                            and pd.notna(candidate["entry_high"])
                         )
-                        st.metric("Stop", f"₹{candidate['stop']:.2f}")
-                    st.caption(
-                        f"1R ₹{candidate['target1']:.2f} · "
-                        f"2R ₹{candidate['target2']:.2f}"
-                    )
+                        st.metric(
+                            "Entry trigger" if is_reversal else "Entry zone",
+                            (
+                                format_price(candidate["entry_trigger"])
+                                if is_reversal
+                                else (
+                                    f"{format_price(candidate['entry_low'])}–"
+                                    f"{format_price(candidate['entry_high'])}"
+                                    if has_entry_zone
+                                    else "—"
+                                )
+                            ),
+                        )
+                        st.metric("Stop", format_price(candidate["stop"]))
+                    if pd.notna(candidate["target1"]) and pd.notna(candidate["target2"]):
+                        st.caption(
+                            f"1R {format_price(candidate['target1'])} · "
+                            f"2R {format_price(candidate['target2'])}"
+                        )
+                    else:
+                        st.caption("No trade levels until a directional setup confirms.")
 
     st.header("Trade plan", icon=":material/analytics:")
     selected = st.selectbox("Select a candidate", results["symbol"].tolist())
     selected_row = results.loc[results["symbol"] == selected].iloc[0]
     with st.container(border=True):
         st.subheader(f"{selected} levels")
+        flag_colors = {"BUY": "green", "SELL": "red", "WATCH": "orange"}
+        st.badge(
+            str(selected_row["trade_flag"]),
+            icon={
+                "BUY": ":material/trending_up:",
+                "SELL": ":material/trending_down:",
+                "WATCH": ":material/pending:",
+            }.get(selected_row["trade_flag"]),
+            color=flag_colors.get(selected_row["trade_flag"], "gray"),
+        )
+        if selected_row["setup"] in {
+            "Failed breakout reversal",
+            "Failed breakdown reversal",
+        }:
+            if pd.notna(selected_row["entry_trigger"]):
+                trigger_direction = (
+                    "below" if selected_row["setup"] == "Failed breakout reversal" else "above"
+                )
+                trigger_message = (
+                    f"{selected_row['trade_flag']} trigger {trigger_direction}"
+                    if selected_row["trade_flag"] != "WATCH"
+                    else f"Waiting for a break {trigger_direction}"
+                )
+                st.caption(
+                    f"{trigger_message} "
+                    f"{format_price(selected_row['entry_trigger'])}."
+                )
+            else:
+                st.caption("Run a fresh scan to calculate the reversal trigger.")
         with st.container(horizontal=True):
-            st.metric(
-                "Entry zone",
-                f"₹{selected_row['entry_low']:.2f}–₹{selected_row['entry_high']:.2f}",
+            is_reversal = selected_row["setup"] in {
+                "Failed breakout reversal",
+                "Failed breakdown reversal",
+            } and pd.notna(selected_row["entry_trigger"])
+            has_entry_zone = (
+                pd.notna(selected_row["entry_low"])
+                and pd.notna(selected_row["entry_high"])
             )
-            st.metric("Stop", f"₹{selected_row['stop']:.2f}")
-            st.metric("1R target", f"₹{selected_row['target1']:.2f}")
-            st.metric("2R target", f"₹{selected_row['target2']:.2f}")
+            st.metric(
+                "Entry trigger" if is_reversal else "Entry zone",
+                (
+                    format_price(selected_row["entry_trigger"])
+                    if is_reversal
+                    else (
+                        f"{format_price(selected_row['entry_low'])}–"
+                        f"{format_price(selected_row['entry_high'])}"
+                        if has_entry_zone
+                        else "—"
+                    )
+                ),
+            )
+            st.metric("Stop", format_price(selected_row["stop"]))
+            st.metric("1R target", format_price(selected_row["target1"]))
+            st.metric("2R target", format_price(selected_row["target2"]))
         st.caption(str(selected_row["invalidation"]))
         st.caption(str(selected_row["exit_rule"]))
         st.caption(f"Setup evidence: {selected_row['reason']}")
@@ -682,14 +923,72 @@ if not results.empty:
                 )
             ]
         )
-        level_shapes = [
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_low"]), line=dict(color="#8f9ee8", width=1, dash="dot")),
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_high"]), y1=float(selected_row["entry_high"]), line=dict(color="#8f9ee8", width=1, dash="dot")),
-            dict(type="rect", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_high"]), fillcolor="rgba(155,184,255,0.08)", line=dict(width=0)),
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["stop"]), y1=float(selected_row["stop"]), line=dict(color="#e7799c", width=2)),
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target1"]), y1=float(selected_row["target1"]), line=dict(color="#8da7ed", width=1, dash="dash")),
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target2"]), y1=float(selected_row["target2"]), line=dict(color="#b4a1ff", width=2, dash="dash")),
-        ]
+        has_entry_trigger = pd.notna(selected_row.get("entry_trigger"))
+        has_entry_zone = (
+            pd.notna(selected_row.get("entry_low"))
+            and pd.notna(selected_row.get("entry_high"))
+        )
+        has_trade_levels = all(
+            pd.notna(selected_row.get(level))
+            for level in ("stop", "target1", "target2")
+        )
+        level_shapes = []
+        annotations = []
+        if has_entry_trigger:
+            level_shapes.append(
+                dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_trigger"]), y1=float(selected_row["entry_trigger"]), line=dict(color="#b4a1ff", width=2, dash="dot"))
+            )
+            annotations.append(
+                dict(
+                    x=0.99,
+                    xref="paper",
+                    y=float(selected_row["entry_trigger"]),
+                    text=(
+                        "Sell trigger"
+                        if selected_row["setup"] == "Failed breakout reversal"
+                        else "Buy trigger"
+                        if selected_row["setup"] == "Failed breakdown reversal"
+                        else "Entry"
+                    ),
+                    showarrow=False,
+                    xanchor="right",
+                    font=dict(size=9, color="#b4a1ff"),
+                )
+            )
+        elif has_entry_zone:
+            level_shapes.extend(
+                [
+                    dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_low"]), line=dict(color="#8f9ee8", width=1, dash="dot")),
+                    dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_high"]), y1=float(selected_row["entry_high"]), line=dict(color="#8f9ee8", width=1, dash="dot")),
+                    dict(type="rect", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_high"]), fillcolor="rgba(155,184,255,0.08)", line=dict(width=0)),
+                ]
+            )
+            annotations.append(
+                dict(
+                    x=0.99,
+                    xref="paper",
+                    y=float(selected_row["entry_high"]),
+                    text="Entry zone",
+                    showarrow=False,
+                    xanchor="right",
+                    font=dict(size=9, color="#dfe2ec"),
+                )
+            )
+        if has_trade_levels:
+            level_shapes.extend(
+                [
+                    dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["stop"]), y1=float(selected_row["stop"]), line=dict(color="#e7799c", width=2)),
+                    dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target1"]), y1=float(selected_row["target1"]), line=dict(color="#8da7ed", width=1, dash="dash")),
+                    dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target2"]), y1=float(selected_row["target2"]), line=dict(color="#b4a1ff", width=2, dash="dash")),
+                ]
+            )
+            annotations.extend(
+                [
+                    dict(x=0.99, xref="paper", y=float(selected_row["stop"]), text="Stop", showarrow=False, xanchor="right", font=dict(size=9, color="#e7799c")),
+                    dict(x=0.99, xref="paper", y=float(selected_row["target1"]), text="1R", showarrow=False, xanchor="right", font=dict(size=9, color="#8da7ed")),
+                    dict(x=0.99, xref="paper", y=float(selected_row["target2"]), text="2R", showarrow=False, xanchor="right", font=dict(size=9, color="#b4a1ff")),
+                ]
+            )
         fig.update_layout(
             height=420,
             margin=dict(l=8, r=36, t=24, b=16),
@@ -709,12 +1008,7 @@ if not results.empty:
                 linecolor="#343849",
             ),
             shapes=level_shapes,
-            annotations=[
-                dict(x=0.99, xref="paper", y=float(selected_row["entry_high"]), text="Entry", showarrow=False, xanchor="right", font=dict(size=9)),
-                dict(x=0.99, xref="paper", y=float(selected_row["stop"]), text="Stop", showarrow=False, xanchor="right", font=dict(size=9, color="#e7799c")),
-                dict(x=0.99, xref="paper", y=float(selected_row["target1"]), text="1R", showarrow=False, xanchor="right", font=dict(size=9, color="#8da7ed")),
-                dict(x=0.99, xref="paper", y=float(selected_row["target2"]), text="2R", showarrow=False, xanchor="right", font=dict(size=9, color="#b4a1ff")),
-            ],
+            annotations=annotations,
         )
         st.plotly_chart(fig, alt=f"Candlestick chart for {selected}")
 elif scan:

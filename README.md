@@ -31,15 +31,16 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 - Optional one-minute background monitoring with scan progress, new-setup alerts and a soft browser sound attempt
 - Dynamic, per-stock news discovery from Google News and Yahoo Finance
 - VADER headline sentiment and linked news evidence per candidate
-- Responsive candidate cards with setup, direction, score and sentiment styling, plus a compact table view for mobile screens
+- Responsive candidate cards with BUY, SELL or WATCH flags, scores and sentiment, plus a compact table for mobile screens
 - Premium graphite theme with metallic blue-violet accents, market-session status and highlighted performance metrics
 
 ## Methodology
 
 - Strong uptrend: close above 20-bar average, which is above 50-bar average, which is above 200-bar average.
-- Breakout: close exceeds the prior 20-bar high.
-- Pullback: established uptrend with close holding above the 20-bar average.
-- Failed breakout reversal: a recent bar reaches above the prior range high but closes back inside and bearish.
+- BUY breakout: close exceeds the prior 20-bar high; SELL breakdown: close falls below the prior 20-bar low.
+- BUY pullback: an established rising-average trend tests support and reclaims the previous bar's high.
+- Failed upside break: a bearish bar breaks above the prior 20-bar high but closes back below it. It remains WATCH until a later bar breaks the signal bar's low, then becomes SELL. A failed downside break uses the mirrored conditions and becomes BUY only after price breaks the signal bar's high.
+- Directional BUY and SELL flags include a proposed entry, invalidation stop and targets calculated as 1R and 2R from planned entry. WATCH setups without a valid direction show no trade levels.
 - Volume confirmation: current bar volume versus 20-bar average.
 - News sentiment: VADER scores dynamically discovered, symbol-matched headlines; sentiment is shown separately and does not change the technical score.
 - Risk: 2R target; proposed stops adapt to recent swing levels and ATR.

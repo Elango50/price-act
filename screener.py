@@ -61,15 +61,18 @@ class Setup:
     change_pct: float
     volume_ratio: float
     atr: float
-    entry_low: float
-    entry_high: float
-    stop: float
-    target1: float
-    target2: float
+    entry_low: float | None
+    entry_high: float | None
+    stop: float | None
+    target1: float | None
+    target2: float | None
     invalidation: str
     exit_rule: str
     trend: str
     reason: str
+    trade_status: str = "—"
+    entry_trigger: float | None = None
+    trade_flag: str = "WATCH"
 
 
 def to_nse_symbol(value: str) -> str:
@@ -185,8 +188,10 @@ def backtest_daily_frame(
     normalized_symbol = to_nse_symbol(symbol).removesuffix(".NS")
     actionable_setups = {
         "20-bar breakout",
+        "20-bar breakdown",
         "Trend pullback",
         "Failed breakout reversal",
+        "Failed breakdown reversal",
     }
     trades: list[dict[str, object]] = []
     signal_index = 219
@@ -199,6 +204,8 @@ def backtest_daily_frame(
             setup is None
             or setup.setup not in actionable_setups
             or setup.score < minimum_score
+            or setup.trade_flag not in {"BUY", "SELL"}
+            or setup.stop is None
         ):
             signal_index += 1
             continue
@@ -236,6 +243,7 @@ def backtest_daily_frame(
         trades.append({
             "symbol": normalized_symbol,
             "setup": setup.setup,
+            "trade_flag": setup.trade_flag,
             "direction": setup.direction,
             "score": setup.score,
             "signal_date": history.index[signal_index],
@@ -348,7 +356,9 @@ def classify_setup(frame: pd.DataFrame) -> Setup | None:
     prior20_high = float(frame["high"].iloc[-21:-1].max())
     prior20_low = float(frame["low"].iloc[-21:-1].min())
     recent_swing_low = float(frame["low"].iloc[-6:-1].min())
+    recent_swing_high = float(frame["high"].iloc[-6:-1].max())
     previous_close = float(frame["close"].iloc[-2])
+    previous_high = float(frame["high"].iloc[-2])
     change_pct = (close / previous_close - 1) * 100
     volume_ratio = (
         float(frame["volume"].iloc[-1])
@@ -369,92 +379,256 @@ def classify_setup(frame: pd.DataFrame) -> Setup | None:
     else:
         trend = "Range"
 
-    score = 0
-    reasons: list[str] = []
-
+    long_score = 0
+    short_score = 0
+    long_reasons: list[str] = []
+    short_reasons: list[str] = []
     if close > sma20:
-        score += 12
-        reasons.append("Close above 20-bar average")
+        long_score += 12
+        long_reasons.append("Close above 20-bar average")
+    elif close < sma20:
+        short_score += 12
+        short_reasons.append("Close below 20-bar average")
     if sma20 > sma50:
-        score += 12
-        reasons.append("20-bar average above 50-bar average")
+        long_score += 12
+        long_reasons.append("20-bar average above 50-bar average")
+    elif sma20 < sma50:
+        short_score += 12
+        short_reasons.append("20-bar average below 50-bar average")
     if close > sma200:
-        score += 10
-        reasons.append("Close above 200-bar average")
-    if close >= prior20_high:
-        score += 25
-        reasons.append("Breakout above prior 20-bar high")
+        long_score += 10
+        long_reasons.append("Close above 200-bar average")
+    elif close < sma200:
+        short_score += 10
+        short_reasons.append("Close below 200-bar average")
+    if close > prior20_high:
+        long_score += 25
+        long_reasons.append("Close above prior 20-bar high")
+    elif close < prior20_low:
+        short_score += 25
+        short_reasons.append("Close below prior 20-bar low")
     if change_pct >= 1.0:
-        score += 12
-        reasons.append("Recent bar change >= 1%")
+        long_score += 12
+        long_reasons.append("Recent bar change >= 1%")
+    elif change_pct <= -1.0:
+        short_score += 12
+        short_reasons.append("Recent bar change <= -1%")
     if volume_ratio >= 1.5:
-        score += 18
-        reasons.append("Volume >= 1.5x 20-bar average")
+        long_score += 18
+        short_score += 18
+        long_reasons.append("Volume >= 1.5x 20-bar average")
+        short_reasons.append("Volume >= 1.5x 20-bar average")
     elif volume_ratio >= 1.2:
-        score += 10
-        reasons.append("Volume >= 1.2x 20-bar average")
+        long_score += 10
+        short_score += 10
+        long_reasons.append("Volume >= 1.2x 20-bar average")
+        short_reasons.append("Volume >= 1.2x 20-bar average")
     if trend_strength >= 25:
-        score += 11
-        reasons.append("Trend strength (ADX) >= 25")
+        long_score += 11
+        short_score += 11
+        long_reasons.append("Trend strength (ADX) >= 25")
+        short_reasons.append("Trend strength (ADX) >= 25")
 
-    # Pullback requires an established uptrend and a close back above the 20-bar average.
-    pullback = (
-        close > sma50
-        and close > sma200
-        and sma20 > sma50
-        and float(frame["low"].iloc[-1]) >= recent_swing_low
-    )
+    failed_signal = None
+    failed_side = None
+    follow_through = False
+    for bars_since_signal in range(4):
+        signal_position = len(frame) - 1 - bars_since_signal
+        signal_bar = frame.iloc[signal_position]
+        signal_prior_high = float(
+            frame["high"].iloc[signal_position - 20:signal_position].max()
+        )
+        signal_prior_low = float(
+            frame["low"].iloc[signal_position - 20:signal_position].min()
+        )
+        failed_upside = (
+            float(signal_bar["high"]) > signal_prior_high
+            and float(signal_bar["close"]) < signal_prior_high
+            and float(signal_bar["close"]) < float(signal_bar["open"])
+        )
+        failed_downside = (
+            float(signal_bar["low"]) < signal_prior_low
+            and float(signal_bar["close"]) > signal_prior_low
+            and float(signal_bar["close"]) > float(signal_bar["open"])
+        )
+        if not failed_upside and not failed_downside:
+            continue
 
-    if close >= prior20_high:
+        later_bars = frame.iloc[signal_position + 1:]
+        failed_side = "Short" if failed_upside else "Long"
+        invalidated = (
+            (later_bars["close"] > float(signal_bar["high"])).any()
+            if failed_side == "Short"
+            else (later_bars["close"] < float(signal_bar["low"])).any()
+        )
+        if invalidated:
+            break
+        failed_signal = signal_bar
+        follow_through = bool(
+            (later_bars["low"] < float(signal_bar["low"])).any()
+            if failed_side == "Short"
+            else (later_bars["high"] > float(signal_bar["high"])).any()
+        )
+        break
+
+    setup = "Watch / no clear setup"
+    direction = "Neutral"
+    trade_flag = "WATCH"
+    trade_status = "—"
+    entry_trigger = None
+    planned_entry = None
+    plan_direction = None
+    entry_low = None
+    entry_high = None
+    stop = None
+    invalidation = "Wait for a confirmed directional setup"
+    exit_rule = "No trade plan until price confirms a setup"
+    reasons: list[str] = []
+    score = max(long_score, short_score)
+
+    if failed_signal is not None:
+        plan_direction = failed_side
+        direction = failed_side if follow_through else "Neutral"
+        setup = (
+            "Failed breakout reversal"
+            if failed_side == "Short"
+            else "Failed breakdown reversal"
+        )
+        entry_trigger = (
+            float(failed_signal["low"])
+            if failed_side == "Short"
+            else float(failed_signal["high"])
+        )
+        planned_entry = entry_trigger
+        entry_low = entry_trigger
+        entry_high = entry_trigger
+        stop = (
+            float(failed_signal["high"]) + 0.1 * last_atr
+            if failed_side == "Short"
+            else float(failed_signal["low"]) - 0.1 * last_atr
+        )
+        trade_flag = (
+            ("SELL" if failed_side == "Short" else "BUY")
+            if follow_through
+            else "WATCH"
+        )
+        score = min(
+            100,
+            (short_score if failed_side == "Short" else long_score) + 16,
+        )
+        trade_status = "Triggered" if follow_through else "Watch"
+        reasons.insert(
+            0,
+            (
+                "Failed upside break confirmed below signal-bar low"
+                if follow_through and failed_side == "Short"
+                else "Failed downside break confirmed above signal-bar high"
+                if follow_through
+                else "Failed break detected; waiting for signal-bar follow-through"
+            ),
+        )
+        reasons.extend(
+            short_reasons if failed_side == "Short" else long_reasons
+        )
+        invalidation = (
+            "Setup invalid if price closes above the failed-breakout high"
+            if failed_side == "Short"
+            else "Setup invalid if price closes below the failed-breakdown low"
+        )
+    elif close > prior20_high:
         setup = "20-bar breakout"
         direction = "Long"
-        entry_low = prior20_high
-        entry_high = prior20_high + 0.1 * last_atr
-        stop = max(recent_swing_low, close - 2 * last_atr)
-    elif pullback:
-        setup = "Trend pullback"
-        direction = "Long"
-        entry_low = min(sma20 - 0.25 * last_atr, close)
-        entry_high = sma20 + 0.25 * last_atr
-        stop = recent_swing_low - 0.1 * last_atr
-        reasons.insert(0, "Pullback holds above prior swing low")
-        score += 8
-    else:
-        setup = "Watch / no clear setup"
-        direction = "Long"
+        trade_flag = "BUY"
+        trade_status = "Triggered"
+        plan_direction = "Long"
+        planned_entry = close
+        entry_trigger = close
         entry_low = close
         entry_high = close + 0.1 * last_atr
-        stop = close - 2 * last_atr
-
-    # Failed breakout/reversal signal: prior 20-bar high was exceeded earlier,
-    # but today's bar closed back inside the prior range.
-    recent = frame.iloc[-3:]
-    failed_breakout = (
-        recent["high"].max() > prior20_high
-        and close < prior20_high
-        and close < open_price
-    )
-    if failed_breakout:
-        setup = "Failed breakout reversal"
+        stop = max(recent_swing_low, prior20_high - 0.1 * last_atr)
+        reasons = long_reasons + ["20-bar range breakout confirmed at close"]
+        invalidation = "Setup invalid if price closes back below the breakout level"
+    elif close < prior20_low:
+        setup = "20-bar breakdown"
         direction = "Short"
-        entry_low = prior20_low
+        trade_flag = "SELL"
+        trade_status = "Triggered"
+        plan_direction = "Short"
+        planned_entry = close
+        entry_trigger = close
+        entry_low = close - 0.1 * last_atr
         entry_high = close
-        stop = float(recent["high"].max()) + 0.1 * last_atr
-        score = min(100, score + 16)
-        reasons.insert(0, "Failed breakout closed back inside range")
-
-    if direction == "Short":
-        risk = stop - close
-        target1 = close - max(risk, 0.5 * last_atr)
-        target2 = close - 2 * max(risk, 0.5 * last_atr)
-        invalidation = "Exit or cover if a later bar closes above the failed-breakout high"
-        exit_rule = "Trim 50% at 1R; trail the balance below lower highs and exit below 20-bar average"
+        stop = min(recent_swing_high, prior20_low + 0.1 * last_atr)
+        reasons = short_reasons + ["20-bar range breakdown confirmed at close"]
+        invalidation = "Setup invalid if price closes back above the breakdown level"
     else:
-        risk = close - stop
-        target1 = close + max(risk, 0.5 * last_atr)
-        target2 = close + 2 * max(risk, 0.5 * last_atr)
-        invalidation = "Cancel or exit if a later bar closes below the setup stop"
-        exit_rule = "Trim 50% at 1R; trail the balance under the 20-bar average or latest swing low"
+        prior_lows = frame["low"].iloc[-6:-1]
+        tested_trend_support = (
+            sma20 > sma50 > sma200
+            and float(prior_lows.min()) <= sma20 + 0.25 * last_atr
+        )
+        bullish_reclaim = (
+            close > open_price
+            and close > previous_high
+            and close > sma20
+            and float(frame["low"].iloc[-1]) >= recent_swing_low
+        )
+        if tested_trend_support and bullish_reclaim:
+            setup = "Trend pullback"
+            direction = "Long"
+            trade_flag = "BUY"
+            trade_status = "Triggered"
+            plan_direction = "Long"
+            planned_entry = close
+            entry_trigger = close
+            entry_low = close
+            entry_high = close + 0.1 * last_atr
+            stop = recent_swing_low - 0.1 * last_atr
+            reasons = long_reasons + [
+                "Pullback tested rising averages and reclaimed prior-bar high"
+            ]
+            invalidation = "Setup invalid if price closes below the pullback swing low"
+        else:
+            reasons = (
+                long_reasons
+                if long_score >= short_score
+                else short_reasons
+            )
+
+    target1 = None
+    target2 = None
+    if plan_direction is not None and planned_entry is not None and stop is not None:
+        risk = (
+            planned_entry - stop
+            if plan_direction == "Long"
+            else stop - planned_entry
+        )
+        if not np.isfinite(risk) or risk <= 0:
+            setup = "Watch / no clear setup"
+            direction = "Neutral"
+            trade_flag = "WATCH"
+            trade_status = "Watch"
+            plan_direction = None
+            planned_entry = None
+            entry_trigger = None
+            entry_low = None
+            entry_high = None
+            stop = None
+            reasons.insert(0, "No valid entry-to-stop risk; waiting for a clearer setup")
+            invalidation = "Wait for a confirmed directional setup"
+            exit_rule = "No trade plan until price confirms a setup"
+        else:
+            target1 = (
+                planned_entry + risk
+                if plan_direction == "Long"
+                else planned_entry - risk
+            )
+            target2 = (
+                planned_entry + 2 * risk
+                if plan_direction == "Long"
+                else planned_entry - 2 * risk
+            )
+            exit_rule = "Consider a partial exit at 1R; exit the balance at 2R or invalidation"
     score = min(100, max(0, score))
     return Setup(
         symbol=symbol,
@@ -474,6 +648,9 @@ def classify_setup(frame: pd.DataFrame) -> Setup | None:
         exit_rule=exit_rule,
         trend=trend,
         reason="; ".join(reasons) if reasons else "Insufficient confirming evidence",
+        trade_status=trade_status,
+        entry_trigger=entry_trigger,
+        trade_flag=trade_flag,
     )
 
 
