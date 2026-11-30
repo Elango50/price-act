@@ -7,6 +7,7 @@ import streamlit as st
 from screener import (
     NIFTY50,
     NIFTY_BANK,
+    backtest_daily_symbols,
     fetch_history,
     now_nse,
     scan_symbols,
@@ -20,12 +21,6 @@ st.set_page_config(
     layout="wide",
 )
 
-st.title("NSE price-action momentum screener")
-st.caption(
-    "All timestamps use NSE market time (IST, Asia/Kolkata). Daily/30-minute signals derive from trend, breakout, pullback, failed-breakout, "
-    "volume expansion, and ATR risk concepts."
-)
-
 nse_now = now_nse()
 market_open = (
     nse_now.weekday() < 5
@@ -33,10 +28,84 @@ market_open = (
     and nse_now.hour * 60 + nse_now.minute <= 15 * 60 + 30
 )
 market_status = "Market session" if market_open else "Market closed"
-st.caption(f"NSE time: {nse_now.strftime('%d %b %Y, %H:%M:%S')} IST | {market_status}")
+market_badge_color = "green" if market_open else "gray"
+
+st.html("""
+<style>
+.st-key-screener-hero {
+    background: linear-gradient(120deg, #10243a 0%, #123a4a 58%, #174e50 100%);
+    border: 1px solid #2a6870;
+    border-radius: 18px;
+    padding: 1.45rem 1.65rem 1.2rem;
+    margin: 0.2rem 0 1.2rem;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
+}
+.st-key-screener-hero h1 {
+    color: #f2fbff;
+    letter-spacing: -0.035em;
+    margin-bottom: 0.35rem;
+}
+.st-key-screener-hero p {
+    color: #c1d9e3;
+    max-width: 850px;
+}
+.st-key-screener-hero [data-testid="stCaptionContainer"] {
+    color: #a9d8d5;
+}
+.st-key-backtest-metrics [data-testid="stMetric"] {
+    background: linear-gradient(145deg, #10243a, #122d3b);
+    border: 1px solid #28485d;
+    border-radius: 14px;
+    padding: 0.8rem 1rem;
+}
+.st-key-backtest-metrics [data-testid="stMetricLabel"] {
+    color: #9eb6ca;
+}
+.st-key-backtest-metrics [data-testid="stMetricValue"] {
+    color: #46ddc7;
+}
+[class*="st-key-candidate-card-"] {
+    background: linear-gradient(155deg, #10243a 0%, #0d1b2b 100%);
+    border: 1px solid #28485d;
+    border-top: 3px solid #32d6c5;
+    border-radius: 16px;
+    padding: 0.9rem 1rem 0.7rem;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.14);
+    transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+[class*="st-key-candidate-card-"]:hover {
+    border-color: #46ddc7;
+    box-shadow: 0 14px 30px rgba(50, 214, 197, 0.12);
+    transform: translateY(-2px);
+}
+[class*="st-key-candidate-card-"] [data-testid="stMetric"] {
+    background: rgba(24, 48, 69, 0.72);
+    border: 1px solid #28485d;
+    border-radius: 12px;
+    padding: 0.55rem 0.7rem;
+}
+</style>
+""")
+
+with st.container(key="screener-hero"):
+    st.title("Price action, with a plan", icon=":material/candlestick_chart:")
+    st.markdown(
+        "NSE momentum research across breakouts, pullbacks, and failed-breakout reversals."
+    )
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.badge(
+            market_status,
+            icon=":material/circle:",
+            color=market_badge_color,
+        )
+        st.caption(
+            f"NSE market time · {nse_now.strftime('%d %b %Y, %H:%M:%S')} IST"
+        )
+        st.caption("Price-action signals · ATR-based risk")
 
 with st.sidebar:
-    st.header("Screener settings")
+    st.header("Workspace")
+    st.caption("Configure the universe and research window.")
     universe = st.segmented_control(
         "Universe",
         ["Nifty 50", "Bank Nifty", "Custom"],
@@ -64,12 +133,25 @@ with st.sidebar:
         ["6mo", "1y", "2y"],
         index=1,
     )
-    minimum_score = st.slider("Minimum score", 0, 100, 55, 5)
+    minimum_score = st.slider("Screener minimum score", 0, 100, 55, 5)
+    backtest_minimum_score = st.slider(
+        "Backtest minimum score",
+        0,
+        100,
+        80,
+        5,
+    )
     scan = st.button(
-        "Scan NSE",
+        "Run screener",
         type="primary",
         icon=":material/search:",
         width="stretch",
+    )
+    run_daily_backtest = st.button(
+        "Run daily backtest",
+        icon=":material/history:",
+        width="stretch",
+        help="Backtest daily setups over the selected history window.",
     )
 
 @st.cache_data(ttl="5m", max_entries=100)
@@ -82,6 +164,19 @@ def cached_scan_v4(
     return scan_symbols(
         symbols,
         interval=interval,
+        period=period,
+        minimum_score=minimum_score,
+    )
+
+
+@st.cache_data(ttl="1h", max_entries=20)
+def cached_daily_backtest_v1(
+    symbols: tuple[str, ...],
+    period: str,
+    minimum_score: int,
+):
+    return backtest_daily_symbols(
+        symbols,
         period=period,
         minimum_score=minimum_score,
     )
@@ -114,6 +209,12 @@ def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
 if "scan_results" not in st.session_state:
     st.session_state.scan_results = pd.DataFrame()
     st.session_state.scan_errors = []
+if "daily_backtest_results" not in st.session_state:
+    st.session_state.daily_backtest_results = pd.DataFrame()
+if "daily_backtest_errors" not in st.session_state:
+    st.session_state.daily_backtest_errors = []
+if "daily_backtest_settings" not in st.session_state:
+    st.session_state.daily_backtest_settings = None
 
 if scan:
     with st.spinner(f"Scanning {len(symbols)} NSE symbols..."):
@@ -124,28 +225,52 @@ if scan:
             minimum_score,
         )
 
+if run_daily_backtest:
+    with st.spinner(f"Backtesting daily bars for {len(symbols)} NSE symbols..."):
+        (
+            st.session_state.daily_backtest_results,
+            st.session_state.daily_backtest_errors,
+        ) = cached_daily_backtest_v1(
+            tuple(symbols),
+            period,
+            backtest_minimum_score,
+        )
+        st.session_state.daily_backtest_settings = (
+            universe,
+            tuple(symbols),
+            period,
+            backtest_minimum_score,
+        )
+
 results = st.session_state.scan_results.copy()
 errors = st.session_state.scan_errors
 
 results = ensure_trade_level_columns(results)
 
 if not results.empty:
+    st.header("Market candidates", icon=":material/monitoring:")
+    st.caption(
+        f"{len(results)} candidates meet the score threshold of {minimum_score}."
+    )
     kpi_row = st.container(horizontal=True)
-    kpi_row.metric("Candidates", len(results), border=True)
+    kpi_row.metric("Candidates", len(results), border=True, height="stretch")
     kpi_row.metric(
         "Breakouts",
         int((results["setup"] == "20-bar breakout").sum()),
         border=True,
+        height="stretch",
     )
     kpi_row.metric(
         "Pullbacks",
         int((results["setup"] == "Trend pullback").sum()),
         border=True,
+        height="stretch",
     )
     kpi_row.metric(
         "Reversals",
         int((results["setup"] == "Failed breakout reversal").sum()),
         border=True,
+        height="stretch",
     )
 
     results_view = st.segmented_control(
@@ -182,15 +307,53 @@ if not results.empty:
         )
     else:
         with st.grid("auto", min_column_width=260, gap="small"):
-            for _, candidate in results.iterrows():
-                with st.container(border=True):
-                    st.markdown(f"**{candidate['symbol']}** · score {int(candidate['score'])}/100")
+            for card_index, (_, candidate) in enumerate(results.iterrows()):
+                score = int(candidate["score"])
+                setup_colors = {
+                    "20-bar breakout": "green",
+                    "Trend pullback": "blue",
+                    "Failed breakout reversal": "violet",
+                }
+                sentiment_colors = {
+                    "Positive": "green",
+                    "Negative": "red",
+                    "Neutral": "gray",
+                }
+                with st.container(
+                    border=True,
+                    key=f"candidate-card-{card_index}",
+                ):
+                    with st.container(horizontal=True, vertical_alignment="center"):
+                        st.subheader(str(candidate["symbol"]))
+                        st.badge(
+                            f"{score}/100",
+                            icon=":material/bolt:",
+                            color="blue" if score >= 80 else "gray",
+                        )
+                    with st.container(horizontal=True):
+                        st.badge(
+                            str(candidate["setup"]),
+                            color=setup_colors.get(candidate["setup"], "gray"),
+                        )
+                        direction_color = (
+                            "green" if candidate["direction"] == "Long" else "red"
+                        )
+                        st.badge(
+                            str(candidate["direction"]),
+                            color=direction_color,
+                        )
+                    st.progress(score, text="Signal strength")
                     st.caption(
-                        f"{candidate['setup']} · {candidate['direction']} · {candidate['trend']}"
+                        f"{candidate['trend']} · "
+                        f"{int(candidate['news_count'])} matching headlines"
                     )
                     with st.container(horizontal=True):
                         st.metric("Close", f"₹{candidate['close']:.2f}")
-                        st.metric("News", candidate["news_sentiment"])
+                        news_sentiment = str(candidate["news_sentiment"])
+                        st.badge(
+                            f"News: {news_sentiment}",
+                            color=sentiment_colors.get(news_sentiment, "gray"),
+                        )
                     with st.container(horizontal=True):
                         st.metric(
                             "Entry zone",
@@ -199,17 +362,14 @@ if not results.empty:
                         st.metric("Stop", f"₹{candidate['stop']:.2f}")
                     st.caption(
                         f"1R ₹{candidate['target1']:.2f} · "
-                        f"2R ₹{candidate['target2']:.2f} · "
-                        f"{int(candidate['news_count'])} headlines"
+                        f"2R ₹{candidate['target2']:.2f}"
                     )
 
-    selected = st.selectbox(
-        "Chart a candidate",
-        results["symbol"].tolist(),
-    )
+    st.header("Trade plan", icon=":material/analytics:")
+    selected = st.selectbox("Select a candidate", results["symbol"].tolist())
     selected_row = results.loc[results["symbol"] == selected].iloc[0]
     with st.container(border=True):
-        st.subheader(f"{selected} trade plan")
+        st.subheader(f"{selected} levels")
         with st.container(horizontal=True):
             st.metric(
                 "Entry zone",
@@ -288,6 +448,56 @@ elif scan:
 if errors:
     with st.expander("Data and news warnings"):
         st.write("\n".join(errors))
+
+backtest_results = st.session_state.daily_backtest_results
+backtest_errors = st.session_state.daily_backtest_errors
+backtest_settings = st.session_state.daily_backtest_settings
+if backtest_settings is not None:
+    st.header("Daily backtest", icon=":material/query_stats:")
+    run_universe, run_symbols, run_period, run_minimum_score = backtest_settings
+    st.caption(
+        f"Last run: {run_universe} · {len(run_symbols)} symbols · "
+        f"{run_period} · minimum score {run_minimum_score}."
+    )
+    current_settings = (universe, tuple(symbols), period, backtest_minimum_score)
+    if current_settings != backtest_settings:
+        st.warning("Settings have changed since this backtest. Run it again to refresh.")
+    if not backtest_results.empty:
+        returns_r = backtest_results["result_r"].astype(float)
+        with st.container(horizontal=True, key="backtest-metrics"):
+            st.metric("Trades", len(backtest_results), border=True, height="stretch")
+            st.metric(
+                "Win rate",
+                f"{(returns_r > 0).mean():.1%}",
+                border=True,
+                height="stretch",
+            )
+            st.metric("Total R", f"{returns_r.sum():.2f}R", border=True, height="stretch")
+            st.metric("Average R", f"{returns_r.mean():.2f}R", border=True, height="stretch")
+        st.dataframe(
+            backtest_results,
+            hide_index=True,
+            alt="Daily historical backtest trades",
+            column_config={
+                "entry_price": st.column_config.NumberColumn("Entry", format="₹%.2f"),
+                "stop": st.column_config.NumberColumn("Stop", format="₹%.2f"),
+                "target_2r": st.column_config.NumberColumn("2R target", format="₹%.2f"),
+                "exit_price": st.column_config.NumberColumn("Exit", format="₹%.2f"),
+                "result_r": st.column_config.NumberColumn("Result (R)", format="%.2f"),
+            },
+        )
+    else:
+        st.info("No qualifying daily trades were found for the selected settings.")
+    st.caption(
+        "Model: signal on a completed daily bar, entry at the next session open, "
+        "fixed 2R target, and stop-first when a daily bar touches both stop and target. "
+        "Open trades at the end of the data are marked to the final close. "
+        "Fees, taxes, slippage, and position sizing are excluded; historical data comes "
+        "from Yahoo Finance and may be delayed or changed."
+    )
+    if backtest_errors:
+        with st.expander("Backtest data warnings"):
+            st.write("\n".join(backtest_errors))
 
 st.caption(
     "Educational screening tool, not investment advice. Signals can be false and "

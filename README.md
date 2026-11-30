@@ -20,15 +20,18 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 
 - Nifty 50 and Bank Nifty preset universes
 - Custom comma-separated NSE symbols
+- Screener minimum score defaults to 55; daily backtest minimum score defaults to 80
 - 30-minute, hourly, and daily bars
 - Breakout, pullback, and failed-breakout reversal labels
 - Momentum score with transparent evidence
 - Proposed ATR-derived stop and 2R target
 - Candlestick chart for the selected candidate
 - Cached market data refresh every five minutes
+- Daily historical backtest with next-session-open entries and conservative stop-first exits
 - Dynamic, per-stock news discovery from Google News and Yahoo Finance
 - VADER headline sentiment and linked news evidence per candidate
-- Responsive candidate cards and a compact table view for mobile screens
+- Responsive candidate cards with setup, direction, score and sentiment styling, plus a compact table view for mobile screens
+- Dark navy and teal dashboard theme with market-session status and highlighted performance metrics
 
 ## Methodology
 
@@ -39,6 +42,7 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 - Volume confirmation: current bar volume versus 20-bar average.
 - News sentiment: VADER scores dynamically discovered, symbol-matched headlines; sentiment is shown separately and does not change the technical score.
 - Risk: 2R target; proposed stops adapt to recent swing levels and ATR.
+- Daily backtest: classify completed bars after a 220-bar warm-up, enter at the next session open, and recalculate the 2R target from the actual entry. If a daily bar touches both stop and target, the stop is assumed first. Trades still open at the end of the data are marked to the final close. Fees, taxes, slippage, and position sizing are excluded; only one trade per symbol is held at a time.
 
 These are heuristics, not a promise of profitability. The user should verify price quality,
 auction/market context, earnings and corporate actions, spreads, liquidity, gap risk, and position sizing.
@@ -51,7 +55,9 @@ News sentiment is an additional research signal, not investment advice.
 
 The app uses `yfinance` for NSE `.NS` OHLCV data. It is suitable for screening and research, but
 Yahoo Finance data may be delayed or changed. Verify live execution prices and official NSE data
-for trading decisions. yfinance and Streamlit documentation:
+for trading decisions. The daily backtest downloads additional history for its indicator warm-up
+and ignores the current unfinished daily candle using NSE market time. Backtest results are
+historical simulations, not forecasts. yfinance and Streamlit documentation:
 
 - https://ranaroussi.github.io/yfinance/
 - https://docs.streamlit.io/

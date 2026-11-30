@@ -117,6 +117,185 @@ def fetch_history(symbol: str, interval: str = "1d", period: str = "1y") -> pd.D
     return normalize_ohlcv(frame)
 
 
+def completed_daily_history(
+    frame: pd.DataFrame,
+    market_now: datetime | None = None,
+) -> pd.DataFrame:
+    frame = normalize_ohlcv(frame)
+    if frame.empty:
+        return frame
+
+    market_now = market_now or now_nse()
+    latest_date = frame.index[-1].date()
+    market_minutes = market_now.hour * 60 + market_now.minute
+    if latest_date == market_now.date() and market_minutes < 15 * 60 + 30:
+        frame = frame.iloc[:-1]
+    return frame
+
+
+def resolve_daily_exit(
+    frame: pd.DataFrame,
+    entry_index: int,
+    direction: str,
+    stop: float,
+    target: float,
+) -> tuple[int, float, str]:
+    for bar_index in range(entry_index, len(frame)):
+        bar = frame.iloc[bar_index]
+        open_price = float(bar["open"])
+        high = float(bar["high"])
+        low = float(bar["low"])
+
+        if direction == "Long":
+            if open_price <= stop:
+                return bar_index, open_price, "Stop gap"
+            if low <= stop:
+                return bar_index, stop, "Stop"
+            if high >= target:
+                return bar_index, target, "2R target"
+        else:
+            if open_price >= stop:
+                return bar_index, open_price, "Stop gap"
+            if high >= stop:
+                return bar_index, stop, "Stop"
+            if low <= target:
+                return bar_index, target, "2R target"
+
+    last_index = len(frame) - 1
+    return last_index, float(frame["close"].iloc[last_index]), "End of data"
+
+
+def backtest_daily_frame(
+    frame: pd.DataFrame,
+    symbol: str,
+    period: str = "1y",
+    minimum_score: int = 80,
+    market_now: datetime | None = None,
+) -> pd.DataFrame:
+    months_by_period = {"6mo": 6, "1y": 12, "2y": 24}
+    if period not in months_by_period:
+        raise ValueError(f"Unsupported backtest period: {period}")
+
+    market_now = market_now or now_nse()
+    history = completed_daily_history(frame, market_now=market_now)
+    if len(history) < 220:
+        return pd.DataFrame()
+
+    evaluation_start = market_now - pd.DateOffset(months=months_by_period[period])
+    normalized_symbol = to_nse_symbol(symbol).removesuffix(".NS")
+    actionable_setups = {
+        "20-bar breakout",
+        "Trend pullback",
+        "Failed breakout reversal",
+    }
+    trades: list[dict[str, object]] = []
+    signal_index = 219
+
+    while signal_index < len(history) - 1:
+        signal_frame = history.iloc[: signal_index + 1].copy()
+        signal_frame.attrs["symbol"] = normalized_symbol
+        setup = classify_setup(signal_frame)
+        if (
+            setup is None
+            or setup.setup not in actionable_setups
+            or setup.score < minimum_score
+        ):
+            signal_index += 1
+            continue
+
+        entry_index = signal_index + 1
+        entry_time = history.index[entry_index]
+        if entry_time < evaluation_start:
+            signal_index += 1
+            continue
+
+        entry_price = float(history["open"].iloc[entry_index])
+        stop = float(setup.stop)
+        risk = entry_price - stop if setup.direction == "Long" else stop - entry_price
+        if not np.isfinite(entry_price) or not np.isfinite(risk) or risk <= 0:
+            signal_index += 1
+            continue
+
+        target = (
+            entry_price + 2 * risk
+            if setup.direction == "Long"
+            else entry_price - 2 * risk
+        )
+        exit_index, exit_price, exit_reason = resolve_daily_exit(
+            history,
+            entry_index,
+            setup.direction,
+            stop,
+            target,
+        )
+        result_r = (
+            (exit_price - entry_price) / risk
+            if setup.direction == "Long"
+            else (entry_price - exit_price) / risk
+        )
+        trades.append({
+            "symbol": normalized_symbol,
+            "setup": setup.setup,
+            "direction": setup.direction,
+            "score": setup.score,
+            "signal_date": history.index[signal_index],
+            "entry_date": entry_time,
+            "entry_price": entry_price,
+            "stop": stop,
+            "target_2r": target,
+            "exit_date": history.index[exit_index],
+            "exit_price": exit_price,
+            "exit_reason": exit_reason,
+            "result_r": result_r,
+            "holding_bars": exit_index - entry_index + 1,
+        })
+        signal_index = exit_index + 1
+
+    return pd.DataFrame(trades)
+
+
+def backtest_daily_symbols(
+    symbols: Iterable[str],
+    period: str = "1y",
+    minimum_score: int = 80,
+) -> tuple[pd.DataFrame, list[str]]:
+    history_period_by_period = {"6mo": "2y", "1y": "2y", "2y": "5y"}
+    if period not in history_period_by_period:
+        raise ValueError(f"Unsupported backtest period: {period}")
+
+    market_now = now_nse()
+    trades: list[pd.DataFrame] = []
+    errors: list[str] = []
+    for raw_symbol in symbols:
+        symbol = to_nse_symbol(raw_symbol)
+        frame = fetch_history(
+            symbol,
+            interval="1d",
+            period=history_period_by_period[period],
+        )
+        if frame.empty:
+            errors.append(f"{symbol}: no daily data")
+            continue
+        if len(completed_daily_history(frame, market_now=market_now)) < 220:
+            errors.append(f"{symbol}: fewer than 220 completed daily bars")
+            continue
+
+        symbol_trades = backtest_daily_frame(
+            frame,
+            symbol,
+            period=period,
+            minimum_score=minimum_score,
+            market_now=market_now,
+        )
+        if not symbol_trades.empty:
+            trades.append(symbol_trades)
+
+    if not trades:
+        return pd.DataFrame(), errors
+    results = pd.concat(trades, ignore_index=True)
+    return results.sort_values(["entry_date", "symbol"]).reset_index(drop=True), errors
+
+
 def true_range(frame: pd.DataFrame) -> pd.Series:
     previous_close = frame["close"].shift(1)
     return pd.concat(
