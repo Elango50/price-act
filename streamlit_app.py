@@ -111,11 +111,21 @@ def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
     return results
 
 
+if "scan_results" not in st.session_state:
+    st.session_state.scan_results = pd.DataFrame()
+    st.session_state.scan_errors = []
+
 if scan:
     with st.spinner(f"Scanning {len(symbols)} NSE symbols..."):
-        results, errors = cached_scan_v4(tuple(symbols), interval, period, minimum_score)
-else:
-    results, errors = pd.DataFrame(), []
+        st.session_state.scan_results, st.session_state.scan_errors = cached_scan_v4(
+            tuple(symbols),
+            interval,
+            period,
+            minimum_score,
+        )
+
+results = st.session_state.scan_results.copy()
+errors = st.session_state.scan_errors
 
 results = ensure_trade_level_columns(results)
 
@@ -138,61 +148,79 @@ if not results.empty:
         border=True,
     )
 
-    display = results[
-        [
-            "symbol", "setup", "direction", "score", "close", "change_pct",
-            "volume_ratio", "atr", "entry_low", "entry_high", "stop",
-            "target1", "target2", "news_sentiment", "news_score", "news_count",
-            "news_summary", "trend", "invalidation", "exit_rule", "reason",
-        ]
-    ].rename(columns={
-        "symbol": "Symbol",
-        "setup": "Setup",
-        "direction": "Direction",
-        "score": "Score",
-        "close": "Close",
-        "change_pct": "Change %",
-        "volume_ratio": "Volume ratio",
-        "atr": "ATR",
-        "entry_low": "Entry low",
-        "entry_high": "Entry high",
-        "stop": "Stop / invalidation",
-        "target1": "1R target",
-        "target2": "2R target",
-        "news_sentiment": "News sentiment",
-        "news_score": "News score",
-        "news_count": "News items",
-        "news_summary": "Headline evidence",
-        "trend": "Trend",
-        "invalidation": "Invalidation",
-        "exit_rule": "Exit rule",
-        "reason": "Evidence",
-    })
-    st.dataframe(
-        display,
-        hide_index=True,
-        height=420,
-        alt="NSE momentum screener candidates",
-        column_config={
-            "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100),
-            "Close": st.column_config.NumberColumn(format="₹%.2f"),
-            "Change %": st.column_config.NumberColumn(format="%.2f%%"),
-            "Volume ratio": st.column_config.NumberColumn(format="%.2fx"),
-            "ATR": st.column_config.NumberColumn(format="₹%.2f"),
-            "Entry low": st.column_config.NumberColumn(format="₹%.2f"),
-            "Entry high": st.column_config.NumberColumn(format="₹%.2f"),
-            "Stop / invalidation": st.column_config.NumberColumn(format="₹%.2f"),
-            "1R target": st.column_config.NumberColumn(format="₹%.2f"),
-            "2R target": st.column_config.NumberColumn(format="₹%.2f"),
-            "News score": st.column_config.NumberColumn(format="%.1f"),
-        },
+    results_view = st.segmented_control(
+        "Results view",
+        ["Cards", "Table"],
+        default="Cards",
+        key="results_view_mode",
+        required=True,
     )
+    if results_view == "Table":
+        compact_table = pd.DataFrame({
+            "Symbol": results["symbol"],
+            "Setup": results["setup"],
+            "Score": results["score"],
+            "Close": results["close"],
+            "Entry zone": [
+                f"₹{low:.2f}–₹{high:.2f}"
+                for low, high in zip(results["entry_low"], results["entry_high"])
+            ],
+            "Stop": results["stop"],
+            "2R target": results["target2"],
+            "News": results["news_sentiment"],
+        })
+        st.dataframe(
+            compact_table,
+            hide_index=True,
+            alt="Compact NSE momentum screening results",
+            column_config={
+                "Score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100),
+                "Close": st.column_config.NumberColumn(format="₹%.2f"),
+                "Stop": st.column_config.NumberColumn(format="₹%.2f"),
+                "2R target": st.column_config.NumberColumn(format="₹%.2f"),
+            },
+        )
+    else:
+        with st.grid("auto", min_column_width=260, gap="small"):
+            for _, candidate in results.iterrows():
+                with st.container(border=True):
+                    st.markdown(f"**{candidate['symbol']}** · score {int(candidate['score'])}/100")
+                    st.caption(
+                        f"{candidate['setup']} · {candidate['direction']} · {candidate['trend']}"
+                    )
+                    with st.container(horizontal=True):
+                        st.metric("Close", f"₹{candidate['close']:.2f}")
+                        st.metric("News", candidate["news_sentiment"])
+                    with st.container(horizontal=True):
+                        st.metric(
+                            "Entry zone",
+                            f"₹{candidate['entry_low']:.2f}–₹{candidate['entry_high']:.2f}",
+                        )
+                        st.metric("Stop", f"₹{candidate['stop']:.2f}")
+                    st.caption(
+                        f"1R ₹{candidate['target1']:.2f} · "
+                        f"2R ₹{candidate['target2']:.2f} · "
+                        f"{int(candidate['news_count'])} headlines"
+                    )
 
     selected = st.selectbox(
         "Chart a candidate",
-        display["Symbol"].tolist(),
+        results["symbol"].tolist(),
     )
     selected_row = results.loc[results["symbol"] == selected].iloc[0]
+    with st.container(border=True):
+        st.subheader(f"{selected} trade plan")
+        with st.container(horizontal=True):
+            st.metric(
+                "Entry zone",
+                f"₹{selected_row['entry_low']:.2f}–₹{selected_row['entry_high']:.2f}",
+            )
+            st.metric("Stop", f"₹{selected_row['stop']:.2f}")
+            st.metric("1R target", f"₹{selected_row['target1']:.2f}")
+            st.metric("2R target", f"₹{selected_row['target2']:.2f}")
+        st.caption(str(selected_row["invalidation"]))
+        st.caption(str(selected_row["exit_rule"]))
+        st.caption(f"Setup evidence: {selected_row['reason']}")
     with st.expander(f"News sentiment and headlines for {selected}"):
         st.caption(
             f"{selected_row['news_sentiment']} sentiment "
@@ -240,17 +268,17 @@ if not results.empty:
             dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target2"]), y1=float(selected_row["target2"]), line=dict(color="#1f77b4", width=2, dash="dash")),
         ]
         fig.update_layout(
-            height=520,
-            margin=dict(l=20, r=20, t=30, b=20),
+            height=420,
+            margin=dict(l=8, r=36, t=24, b=16),
             xaxis_rangeslider_visible=False,
             xaxis=dict(tickformat="%d %b %H:%M", ticklabelmode="period"),
             yaxis=dict(tickformat="₹,.2f"),
             shapes=level_shapes,
             annotations=[
-                dict(x=1, xref="paper", y=float(selected_row["entry_high"]), text="Entry zone", showarrow=False, xanchor="left", font=dict(size=10)),
-                dict(x=1, xref="paper", y=float(selected_row["stop"]), text="Stop", showarrow=False, xanchor="left", font=dict(size=10, color="#d62728")),
-                dict(x=1, xref="paper", y=float(selected_row["target1"]), text="1R", showarrow=False, xanchor="left", font=dict(size=10, color="#5cb85c")),
-                dict(x=1, xref="paper", y=float(selected_row["target2"]), text="2R", showarrow=False, xanchor="left", font=dict(size=10, color="#1f77b4")),
+                dict(x=0.99, xref="paper", y=float(selected_row["entry_high"]), text="Entry", showarrow=False, xanchor="right", font=dict(size=9)),
+                dict(x=0.99, xref="paper", y=float(selected_row["stop"]), text="Stop", showarrow=False, xanchor="right", font=dict(size=9, color="#d62728")),
+                dict(x=0.99, xref="paper", y=float(selected_row["target1"]), text="1R", showarrow=False, xanchor="right", font=dict(size=9, color="#5cb85c")),
+                dict(x=0.99, xref="paper", y=float(selected_row["target2"]), text="2R", showarrow=False, xanchor="right", font=dict(size=9, color="#1f77b4")),
             ],
         )
         st.plotly_chart(fig, alt=f"Candlestick chart for {selected}")

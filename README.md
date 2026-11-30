@@ -28,6 +28,7 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 - Cached market data refresh every five minutes
 - Dynamic, per-stock news discovery from Google News and Yahoo Finance
 - VADER headline sentiment and linked news evidence per candidate
+- Responsive candidate cards and a compact table view for mobile screens
 
 ## Methodology
 
