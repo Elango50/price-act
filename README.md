@@ -28,11 +28,11 @@ D:\trade\.venv\Scripts\python.exe D:\trade\gemini-book\cli.py --universe nifty50
 - Candlestick chart for the selected candidate
 - Fresh market-data retrieval on every screener run
 - Daily historical backtest with next-session-open entries and conservative stop-first exits
-- Optional five-minute background monitoring with new-setup alerts and a soft browser sound attempt
+- Optional one-minute background monitoring with scan progress, new-setup alerts and a soft browser sound attempt
 - Dynamic, per-stock news discovery from Google News and Yahoo Finance
 - VADER headline sentiment and linked news evidence per candidate
 - Responsive candidate cards with setup, direction, score and sentiment styling, plus a compact table view for mobile screens
-- Dark navy and teal dashboard theme with market-session status and highlighted performance metrics
+- Premium graphite theme with metallic blue-violet accents, market-session status and highlighted performance metrics
 
 ## Methodology
 
@@ -63,8 +63,10 @@ historical simulations, not forecasts. yfinance and Streamlit documentation:
 - https://ranaroussi.github.io/yfinance/
 - https://docs.streamlit.io/
 
-Each screener run requests fresh data from its provider; market scans are not cached. The
+Market scans and backtests are not cached by the app; each run requests data directly from the
+provider. The app displays the scan completion time in NSE market time. Yahoo Finance can delay
+or change its data, so fresh requests do not guarantee real-time quotes. The
 background monitor runs inside the active Streamlit browser session, not as a server daemon.
-It checks every five minutes while the session remains connected; closing the page or a sleeping
+It checks every minute while the session remains connected; closing the page or a sleeping
 free host stops the checks. Browser autoplay policies can block the notification tone, in which
 case new setups remain visible in the monitor panel and the audio control can be used manually.

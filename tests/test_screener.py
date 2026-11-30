@@ -190,3 +190,33 @@ def test_scan_default_minimum_score_remains_55(monkeypatch, score, expected_matc
 
     assert results.empty is (not expected_match)
     assert errors == []
+
+
+def test_scan_progress_callback_reports_price_and_headline_stages(monkeypatch):
+    frame = trend_frame()
+    progress: list[tuple[str, int, int, str]] = []
+    monkeypatch.setattr(screener, "fetch_history", lambda *args, **kwargs: frame.copy())
+    monkeypatch.setattr(screener, "search_symbol_news", lambda _symbol: ([], []))
+    monkeypatch.setattr(
+        screener,
+        "sentiment_for_symbol",
+        lambda _symbol, _items: {"news_sentiment": "No matching news"},
+    )
+
+    results, errors = screener.scan_symbols(
+        ["TEST1", "TEST2"],
+        progress_callback=lambda phase, current, total, detail: progress.append(
+            (phase, current, total, detail)
+        ),
+    )
+
+    assert len(results) == 2
+    assert errors == []
+    assert progress[0] == ("prices", 1, 2, "TEST1.NS")
+    assert progress[1] == ("prices", 2, 2, "TEST2.NS")
+    assert progress[2] == ("news", 0, 2, "Searching candidate headlines")
+    assert {event[:3] for event in progress if event[0] == "news" and event[1]} == {
+        ("news", 1, 2),
+        ("news", 2, 2),
+    }
+    assert progress[-1] == ("complete", 1, 1, "Scan complete")

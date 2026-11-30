@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Callable, Iterable
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -482,26 +482,48 @@ def scan_symbols(
     interval: str = "1d",
     period: str = "1y",
     minimum_score: int = 55,
+    progress_callback: Callable[[str, int, int, str], None] | None = None,
 ) -> tuple[pd.DataFrame, list[str]]:
     rows: list[Setup] = []
     errors: list[str] = []
-    for raw_symbol in symbols:
+    symbol_list = list(symbols)
+    total_symbols = max(len(symbol_list), 1)
+    for symbol_index, raw_symbol in enumerate(symbol_list, start=1):
         symbol = to_nse_symbol(raw_symbol)
         frame = fetch_history(symbol, interval=interval, period=period)
         if frame.empty:
             errors.append(f"{symbol}: no data")
-            continue
-        frame.attrs["symbol"] = symbol.removesuffix(".NS")
-        result = classify_setup(frame)
-        if result and result.score >= minimum_score:
-            rows.append(result)
+        else:
+            frame.attrs["symbol"] = symbol.removesuffix(".NS")
+            result = classify_setup(frame)
+            if result and result.score >= minimum_score:
+                rows.append(result)
+        if progress_callback:
+            progress_callback("prices", symbol_index, total_symbols, symbol)
 
     if not rows:
+        if progress_callback:
+            progress_callback("complete", 1, 1, "Scan complete")
         return pd.DataFrame(), errors
 
     ordered_rows = sorted(rows, key=lambda item: item.score, reverse=True)
+    total_news_items = len(ordered_rows)
+    if progress_callback:
+        progress_callback("news", 0, total_news_items, "Searching candidate headlines")
     with ThreadPoolExecutor(max_workers=min(4, len(ordered_rows))) as executor:
-        news_results = list(executor.map(search_symbol_news, [row.symbol for row in ordered_rows]))
+        news_results = []
+        for news_index, row_result in enumerate(
+            executor.map(search_symbol_news, [row.symbol for row in ordered_rows]),
+            start=1,
+        ):
+            news_results.append(row_result)
+            if progress_callback:
+                progress_callback(
+                    "news",
+                    news_index,
+                    total_news_items,
+                    ordered_rows[news_index - 1].symbol,
+                )
 
     result_rows = []
     for row, (news_items, news_errors) in zip(ordered_rows, news_results):
@@ -511,4 +533,6 @@ def scan_symbols(
             **sentiment_for_symbol(row.symbol, news_items),
         })
     frame = pd.DataFrame(result_rows)
+    if progress_callback:
+        progress_callback("complete", 1, 1, "Scan complete")
     return frame, errors

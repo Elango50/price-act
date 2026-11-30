@@ -4,6 +4,7 @@ import math
 import struct
 import wave
 from io import BytesIO
+from typing import Callable
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -38,56 +39,97 @@ market_badge_color = "green" if market_open else "gray"
 st.html("""
 <style>
 .st-key-screener-hero {
-    background: linear-gradient(120deg, #10243a 0%, #123a4a 58%, #174e50 100%);
-    border: 1px solid #2a6870;
+    background: linear-gradient(120deg, #12141b 0%, #191c29 58%, #24263b 100%);
+    border: 1px solid #35394e;
     border-radius: 18px;
     padding: 1.45rem 1.65rem 1.2rem;
     margin: 0.2rem 0 1.2rem;
-    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.24);
 }
 .st-key-screener-hero h1 {
-    color: #f2fbff;
+    color: #f4f5fb;
     letter-spacing: -0.035em;
     margin-bottom: 0.35rem;
 }
 .st-key-screener-hero p {
-    color: #c1d9e3;
+    color: #c5c9d8;
     max-width: 850px;
 }
 .st-key-screener-hero [data-testid="stCaptionContainer"] {
-    color: #a9d8d5;
+    color: #b6bfdc;
 }
 .st-key-backtest-metrics [data-testid="stMetric"] {
-    background: linear-gradient(145deg, #10243a, #122d3b);
-    border: 1px solid #28485d;
+    background: linear-gradient(145deg, #191b24, #202332);
+    border: 1px solid #303447;
     border-radius: 14px;
     padding: 0.8rem 1rem;
 }
 .st-key-backtest-metrics [data-testid="stMetricLabel"] {
-    color: #9eb6ca;
+    color: #adb2c2;
 }
 .st-key-backtest-metrics [data-testid="stMetricValue"] {
-    color: #46ddc7;
+    color: #a9beff;
 }
 [class*="st-key-candidate-card-"] {
-    background: linear-gradient(155deg, #10243a 0%, #0d1b2b 100%);
-    border: 1px solid #28485d;
-    border-top: 3px solid #32d6c5;
+    background: linear-gradient(155deg, #191b24 0%, #111218 100%);
+    border: 1px solid #303447;
+    border-top: 3px solid #9bb8ff;
     border-radius: 16px;
     padding: 0.9rem 1rem 0.7rem;
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.14);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.2);
     transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 [class*="st-key-candidate-card-"]:hover {
-    border-color: #46ddc7;
-    box-shadow: 0 14px 30px rgba(50, 214, 197, 0.12);
+    border-color: #a7a0ff;
+    box-shadow: 0 14px 32px rgba(137, 151, 255, 0.14);
     transform: translateY(-2px);
 }
 [class*="st-key-candidate-card-"] [data-testid="stMetric"] {
-    background: rgba(24, 48, 69, 0.72);
-    border: 1px solid #28485d;
+    background: rgba(35, 38, 53, 0.76);
+    border: 1px solid #303447;
     border-radius: 12px;
     padding: 0.55rem 0.7rem;
+}
+.st-key-run-screener button {
+    background: linear-gradient(120deg, #536fd5, #7357c7);
+    border: 1px solid #9aabff;
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 6px 18px rgba(94, 111, 218, 0.24);
+    transition: background 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+.st-key-run-screener button:hover {
+    background: linear-gradient(120deg, #6684f0, #896cdd);
+    border-color: #c1caff;
+    box-shadow: 0 8px 22px rgba(111, 128, 232, 0.34);
+    transform: translateY(-1px);
+}
+.st-key-run-screener button:focus-visible {
+    outline: 2px solid #c1caff;
+    outline-offset: 2px;
+}
+.st-key-start-background-monitor button,
+.st-key-run-daily-backtest button {
+    background: linear-gradient(180deg, #1d202d, #171923);
+    border: 1px solid #3a4058;
+    color: #d7ddf0;
+    transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.st-key-start-background-monitor button:hover,
+.st-key-run-daily-backtest button:hover {
+    background: linear-gradient(180deg, #272c3e, #1d2030);
+    border-color: #8998d6;
+    color: #ffffff;
+}
+.st-key-stop-background-monitor button {
+    background: linear-gradient(180deg, #35202e, #241821);
+    border: 1px solid #70445d;
+    color: #ffd5e1;
+}
+.st-key-stop-background-monitor button:hover {
+    background: linear-gradient(180deg, #48283a, #30202a);
+    border-color: #bd6d91;
+    color: #ffffff;
 }
 </style>
 """)
@@ -106,7 +148,7 @@ with st.container(key="screener-hero"):
         st.caption(
             f"NSE market time · {nse_now.strftime('%d %b %Y, %H:%M:%S')} IST"
         )
-        st.caption("Price-action signals · ATR-based risk")
+        st.caption("Yahoo Finance · fresh request per scan · provider delays possible")
 
 
 def signal_identity_set(results: pd.DataFrame) -> set[tuple[str, str, str]]:
@@ -205,13 +247,15 @@ with st.sidebar:
             icon=":material/stop_circle:",
             width="stretch",
             on_click=stop_background_monitor,
+            key="stop-background-monitor",
         )
-        st.caption("Monitoring every 5 minutes while this app session stays open.")
+        st.caption("Monitoring every minute while this app session stays open.")
     elif st.button(
         "Start background monitor",
         icon=":material/notifications_active:",
         width="stretch",
-        help="Scan every five minutes and alert when new setups appear.",
+        help="Scan every minute and alert when new setups appear.",
+        key="start-background-monitor",
     ):
         st.session_state.background_monitor_active = True
         st.session_state.background_monitor_previous_signals = signal_identity_set(
@@ -225,12 +269,14 @@ with st.sidebar:
         type="primary",
         icon=":material/search:",
         width="stretch",
+        key="run-screener",
     )
     run_daily_backtest = st.button(
         "Run daily backtest",
         icon=":material/history:",
         width="stretch",
         help="Backtest daily setups over the selected history window.",
+        key="run-daily-backtest",
     )
 
 def run_scan(
@@ -238,17 +284,18 @@ def run_scan(
     interval: str,
     period: str,
     minimum_score: int,
+    progress_callback: Callable[[str, int, int, str], None] | None = None,
 ):
     return scan_symbols(
         symbols,
         interval=interval,
         period=period,
         minimum_score=minimum_score,
+        progress_callback=progress_callback,
     )
 
 
-@st.cache_data(ttl="1h", max_entries=20)
-def cached_daily_backtest_v1(
+def run_daily_backtest_scan(
     symbols: tuple[str, ...],
     period: str,
     minimum_score: int,
@@ -260,23 +307,50 @@ def cached_daily_backtest_v1(
     )
 
 
-@st.fragment(run_every="5m")
+@st.fragment(run_every="1m")
 def background_monitor_panel() -> None:
     if not st.session_state.background_monitor_active:
         return
 
     st.header("Background monitor", icon=":material/radar:")
     st.caption(
-        "Runs every five minutes while this browser session remains connected. "
+        "Checks every minute while this browser session remains connected. "
         "It stops when the session closes or the app host sleeps."
     )
-    with st.spinner(f"Checking {len(symbols)} symbols for new setups..."):
-        monitor_results, monitor_errors = run_scan(
-            tuple(symbols),
-            interval,
-            period,
-            minimum_score,
+    previous_scan = st.session_state.background_monitor_last_scan
+    if previous_scan is not None:
+        st.caption(
+            f"Last completed check: {previous_scan.strftime('%d %b %Y, %H:%M:%S')} IST"
         )
+    scan_progress = st.progress(0, text="Preparing fresh market-data scan")
+    scan_detail = st.empty()
+
+    def update_progress(
+        phase: str,
+        completed: int,
+        total: int,
+        detail: str,
+    ) -> None:
+        fraction = completed / max(total, 1)
+        if phase == "prices":
+            fraction *= 0.8
+            message = f"Fetching daily/intraday bars · {completed}/{total}"
+        elif phase == "news":
+            fraction = 0.8 + 0.2 * fraction
+            message = f"Checking candidate headlines · {completed}/{total}"
+        else:
+            fraction = 1.0
+            message = "Scan complete"
+        scan_progress.progress(fraction, text=message)
+        scan_detail.caption(detail)
+
+    monitor_results, monitor_errors = run_scan(
+        tuple(symbols),
+        interval,
+        period,
+        minimum_score,
+        progress_callback=update_progress,
+    )
 
     current_signals = signal_identity_set(monitor_results)
     previous_signals = st.session_state.background_monitor_previous_signals
@@ -287,6 +361,12 @@ def background_monitor_panel() -> None:
     )
     st.session_state.background_monitor_previous_signals = current_signals
     st.session_state.background_monitor_last_scan = now_nse()
+    st.session_state.scan_last_updated = st.session_state.background_monitor_last_scan
+    scan_progress.progress(1.0, text="Scan complete")
+    scan_detail.caption(
+        f"Last completed check: "
+        f"{st.session_state.background_monitor_last_scan.strftime('%d %b %Y, %H:%M:%S')} IST"
+    )
     st.session_state.background_monitor_new_signals = (
         monitor_results[
             monitor_results.apply(
@@ -381,6 +461,8 @@ def ensure_trade_level_columns(results: pd.DataFrame) -> pd.DataFrame:
 if "scan_results" not in st.session_state:
     st.session_state.scan_results = pd.DataFrame()
     st.session_state.scan_errors = []
+if "scan_last_updated" not in st.session_state:
+    st.session_state.scan_last_updated = None
 if "daily_backtest_results" not in st.session_state:
     st.session_state.daily_backtest_results = pd.DataFrame()
 if "daily_backtest_errors" not in st.session_state:
@@ -396,13 +478,14 @@ if scan:
             period,
             minimum_score,
         )
+        st.session_state.scan_last_updated = now_nse()
 
 if run_daily_backtest:
     with st.spinner(f"Backtesting daily bars for {len(symbols)} NSE symbols..."):
         (
             st.session_state.daily_backtest_results,
             st.session_state.daily_backtest_errors,
-        ) = cached_daily_backtest_v1(
+        ) = run_daily_backtest_scan(
             tuple(symbols),
             period,
             backtest_minimum_score,
@@ -424,6 +507,12 @@ if not results.empty:
     st.caption(
         f"{len(results)} candidates meet the score threshold of {minimum_score}."
     )
+    if st.session_state.scan_last_updated is not None:
+        st.caption(
+            "Last data request completed: "
+            f"{st.session_state.scan_last_updated.strftime('%d %b %Y, %H:%M:%S')} IST · "
+            "Yahoo Finance may delay quotes; this is not guaranteed real-time data."
+        )
     kpi_row = st.container(horizontal=True)
     kpi_row.metric("Candidates", len(results), border=True, height="stretch")
     kpi_row.metric(
@@ -588,34 +677,55 @@ if not results.empty:
                     low=chart_frame["low"],
                     close=chart_frame["close"],
                     name=selected,
+                    increasing_line_color="#9bb8ff",
+                    decreasing_line_color="#e7799c",
                 )
             ]
         )
         level_shapes = [
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_low"]), line=dict(color="#2ca58d", width=1, dash="dot")),
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_high"]), y1=float(selected_row["entry_high"]), line=dict(color="#2ca58d", width=1, dash="dot")),
-            dict(type="rect", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_high"]), fillcolor="rgba(44,165,141,0.08)", line=dict(width=0)),
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["stop"]), y1=float(selected_row["stop"]), line=dict(color="#d62728", width=2)),
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target1"]), y1=float(selected_row["target1"]), line=dict(color="#5cb85c", width=1, dash="dash")),
-            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target2"]), y1=float(selected_row["target2"]), line=dict(color="#1f77b4", width=2, dash="dash")),
+            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_low"]), line=dict(color="#8f9ee8", width=1, dash="dot")),
+            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_high"]), y1=float(selected_row["entry_high"]), line=dict(color="#8f9ee8", width=1, dash="dot")),
+            dict(type="rect", xref="paper", x0=0, x1=1, y0=float(selected_row["entry_low"]), y1=float(selected_row["entry_high"]), fillcolor="rgba(155,184,255,0.08)", line=dict(width=0)),
+            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["stop"]), y1=float(selected_row["stop"]), line=dict(color="#e7799c", width=2)),
+            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target1"]), y1=float(selected_row["target1"]), line=dict(color="#8da7ed", width=1, dash="dash")),
+            dict(type="line", xref="paper", x0=0, x1=1, y0=float(selected_row["target2"]), y1=float(selected_row["target2"]), line=dict(color="#b4a1ff", width=2, dash="dash")),
         ]
         fig.update_layout(
             height=420,
             margin=dict(l=8, r=36, t=24, b=16),
             xaxis_rangeslider_visible=False,
-            xaxis=dict(tickformat="%d %b %H:%M", ticklabelmode="period"),
-            yaxis=dict(tickformat="₹,.2f"),
+            paper_bgcolor="#0b0c10",
+            plot_bgcolor="#101117",
+            font=dict(color="#dfe2ec"),
+            xaxis=dict(
+                tickformat="%d %b %H:%M",
+                ticklabelmode="period",
+                gridcolor="#252835",
+                linecolor="#343849",
+            ),
+            yaxis=dict(
+                tickformat="₹,.2f",
+                gridcolor="#252835",
+                linecolor="#343849",
+            ),
             shapes=level_shapes,
             annotations=[
                 dict(x=0.99, xref="paper", y=float(selected_row["entry_high"]), text="Entry", showarrow=False, xanchor="right", font=dict(size=9)),
-                dict(x=0.99, xref="paper", y=float(selected_row["stop"]), text="Stop", showarrow=False, xanchor="right", font=dict(size=9, color="#d62728")),
-                dict(x=0.99, xref="paper", y=float(selected_row["target1"]), text="1R", showarrow=False, xanchor="right", font=dict(size=9, color="#5cb85c")),
-                dict(x=0.99, xref="paper", y=float(selected_row["target2"]), text="2R", showarrow=False, xanchor="right", font=dict(size=9, color="#1f77b4")),
+                dict(x=0.99, xref="paper", y=float(selected_row["stop"]), text="Stop", showarrow=False, xanchor="right", font=dict(size=9, color="#e7799c")),
+                dict(x=0.99, xref="paper", y=float(selected_row["target1"]), text="1R", showarrow=False, xanchor="right", font=dict(size=9, color="#8da7ed")),
+                dict(x=0.99, xref="paper", y=float(selected_row["target2"]), text="2R", showarrow=False, xanchor="right", font=dict(size=9, color="#b4a1ff")),
             ],
         )
         st.plotly_chart(fig, alt=f"Candlestick chart for {selected}")
 elif scan:
-    st.info("No candidate passed the selected score threshold.")
+    completed_at = st.session_state.scan_last_updated.strftime(
+        "%d %b %Y, %H:%M:%S"
+    )
+    st.info(
+        f"No candidate met the minimum score of {minimum_score}. "
+        f"Scan completed at {completed_at} IST. "
+        "Yahoo Finance may delay updates, so fresh requests are not guaranteed real time."
+    )
 
 if errors:
     with st.expander("Data and news warnings"):

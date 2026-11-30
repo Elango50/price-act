@@ -1,23 +1,23 @@
 [theme]
 base = "dark"
-primaryColor = "#32d6c5"
-backgroundColor = "#08111f"
-secondaryBackgroundColor = "#101d2d"
-textColor = "#e7eef8"
+primaryColor = "#9bb8ff"
+backgroundColor = "#0b0c10"
+secondaryBackgroundColor = "#161821"
+textColor = "#f0f1f5"
 font = "sans-serif"
 headingFont = "sans-serif"
 baseRadius = "medium"
-buttonRadius = "medium"
+buttonRadius = "large"
 showWidgetBorder = true
-borderColor = "#26374b"
-dataframeHeaderBackgroundColor = "#14263a"
-dataframeHeaderTextColor = "#e7eef8"
-chartCategoricalColors = ["#32d6c5", "#5b9cff", "#f6b84a", "#ed6a82", "#9d8aff", "#56c78b", "#f28c55"]
+borderColor = "#2c3040"
+dataframeHeaderBackgroundColor = "#202331"
+dataframeHeaderTextColor = "#f0f1f5"
+chartCategoricalColors = ["#9bb8ff", "#8d7ce8", "#c1a8ff", "#6dbdd0", "#e7bc83", "#df8199", "#80bda7"]
 
 [theme.sidebar]
-backgroundColor = "#0b1726"
-secondaryBackgroundColor = "#112238"
-textColor = "#dce8f5"
-borderColor = "#26374b"
-primaryColor = "#32d6c5"
-linkColor = "#67e4d7"
+backgroundColor = "#101117"
+secondaryBackgroundColor = "#191b25"
+textColor = "#e4e6ef"
+borderColor = "#2b2e3b"
+primaryColor = "#9bb8ff"
+linkColor = "#c4d2ff"
